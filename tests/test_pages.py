@@ -566,20 +566,41 @@ def test_data_kept_above_the_ceiling_is_said_and_can_be_erased(tmp_path, monkeyp
     monkeypatch.setenv("WORKPRINT_DATA", str(tmp_path))
     db = _db(tmp_path, **_running(date(2026, 6, 1), level="complete"))
     t = _ts(date(2026, 6, 1), 9)
-    db.record([{"type": "copy", "ts": t, "app": "excel.exe", "text": "texte copié"}])
+    url = "https://exemple.fr/compte"
+    db.record(
+        [
+            {"type": "focus", "start": t - 5, "end": t + 60, "app": "chrome.exe", "title": "Mes comptes", "url": url},
+            {"type": "copy", "ts": t, "app": "chrome.exe", "text": "texte copié"},
+        ]
+    )
     c = _client(db, datetime(2026, 6, 2, 10))
     kept = "Ce qui a déjà été noté au niveau Complet est gardé"
     assert kept not in _text(c.get("/parametres").text)
     monkeypatch.setenv("WORKPRINT_NIVEAU_MAX", "detaille")
     html = c.get("/parametres").text
-    assert kept in _text(html) and 'data-act="extra" data-lv="detailed"' in html
-    c.post(
-        "/api/level",
-        headers={"Origin": "http://127.0.0.1:8765", "Sec-Fetch-Site": "same-origin"},
-        json={"level": "detailed", "erase": True},
-    )
+    assert kept in _text(html) and '<button type="button" data-act="extra">' in html  # aucun niveau dans la demande
+    assert "le texte copié ou tapé n’apparaît plus dans Données ni dans les exports" in _text(html)
+    for path in ("/donnees", "/export.csv", "/export.json"):
+        body = c.get(path).text
+        assert "texte copié" not in body and "Mes comptes" in body and url in body, path  # voir docs/RGPD.md
+    c.post("/api/erase-extra", headers={"Origin": "http://127.0.0.1:8765", "Sec-Fetch-Site": "same-origin"}, json={})
     assert not db.query("SELECT 1 FROM copies WHERE text != ''")
     assert kept not in _text(c.get("/parametres").text)
+
+
+def test_level_kept_during_an_unreadable_ceiling_is_said(tmp_path, monkeypatch):
+    """La limite sera corrigée et le niveau choisi reprendra : c'est dit, et on peut rester à Essentiel."""
+    db = _db(tmp_path, **_running(date(2026, 6, 1)))
+    c = _client(db, datetime(2026, 6, 2, 10))
+    said, stay = "Le niveau Détaillé que tu avais choisi reprendra", 'data-act="stay"'
+    for ceiling, shown in (("detaille", False), ("essentiel", False), ("detailles", True)):
+        monkeypatch.setenv("WORKPRINT_NIVEAU_MAX", ceiling)
+        html = c.get("/parametres").text
+        assert (said in _text(html), stay in html) == (shown, shown), ceiling
+    db.set_settings(level="essential")
+    assert stay not in c.get("/parametres").text
+    db.set_settings(level="detailed", status="stopped", stopped_on="2026-06-02")
+    assert stay not in c.get("/parametres").text  # audit terminé : rien ne reprendra
 
 
 # -- profils de démonstration ------------------------------------------------------------------------
