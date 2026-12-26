@@ -1,0 +1,61 @@
+name: Sonde (fork)
+on:
+  push:
+    branches: ["win/**"]
+permissions:
+  contents: read
+concurrency:
+  group: ${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  sonde:
+    name: Sonde (Python ${{ matrix.python }})
+    runs-on: windows-latest
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        python: ["3.11", "3.12"]
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5.6.0
+        with:
+          python-version: ${{ matrix.python }}
+      - run: python -m pip install -q -r probe/requirements.txt pytest==9.2.0 pillow==13.0.0
+      - name: Construire ControlProbe.exe
+        if: matrix.python == '3.12'
+        shell: powershell
+        run: |
+          .\probe\build.ps1
+          "PROBE_EXE=$PWD\out\ControlProbe.exe" | Out-File $env:GITHUB_ENV -Append -Encoding utf8
+      - name: Analyser ControlProbe.exe avec Microsoft Defender
+        if: matrix.python == '3.12'
+        continue-on-error: true
+        shell: powershell
+        run: |
+          $scan = Get-ChildItem "$env:ProgramData\Microsoft\Windows Defender\Platform\*\MpCmdRun.exe", "$env:ProgramFiles\Windows Defender\MpCmdRun.exe" -ErrorAction SilentlyContinue | Select-Object -Last 1
+          "Outil : $scan"
+          Get-Service WinDefend -ErrorAction SilentlyContinue | Format-List Name, Status, StartType
+          Get-MpComputerStatus -ErrorAction SilentlyContinue | Format-List AMRunningMode, AMServiceEnabled, AntivirusEnabled, RealTimeProtectionEnabled, AntivirusSignatureVersion, AntivirusSignatureLastUpdated, AMEngineVersion
+          Get-MpPreference -ErrorAction SilentlyContinue | Format-List ExclusionPath, DisableRealtimeMonitoring
+          & $scan -SignatureUpdate; "Mise à jour : code $LASTEXITCODE"
+          & $scan -Scan -ScanType 3 -File "$PWD\out\ControlProbe.exe" -DisableRemediation; "ControlProbe.exe : code $LASTEXITCODE"
+          exit 0
+      - name: Agrandir l'écran
+        shell: powershell
+        run: |
+          Set-DisplayResolution -Width 1920 -Height 1080 -Force
+          Start-Sleep 3
+          Add-Type -AssemblyName System.Windows.Forms
+          "Écran : $([System.Windows.Forms.Screen]::PrimaryScreen.Bounds)"
+      # no:faulthandler : il affiche comme fatales des exceptions que COM lève et traite lui-même
+      - run: python -m pytest -q -rsP -p no:cacheprovider -p no:faulthandler
+        env:
+          PROBE_SCREENSHOTS: captures
+          PROBE_CHANGE_SCALE: "1"
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        if: always() && matrix.python == '3.12'
+        with:
+          name: captures
+          path: captures
+          retention-days: 1
