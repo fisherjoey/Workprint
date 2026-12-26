@@ -757,6 +757,39 @@ def test_browser_tabs_are_named_by_the_tool_not_the_browser():
     assert lab.activity("excel.exe", "Excel", "Suivi - Mon Espace")[0] != "Mon Espace"  # hors navigateur : le logiciel
 
 
+EDGE = "Microsoft\u200b Edge"  # Edge écrit un caractère invisible dans son propre nom
+
+
+@pytest.mark.parametrize(
+    "title, tool, window",
+    [
+        # Titres relevés sous Windows 11
+        (f"Client file - Practice Portal - Profile 1 - {EDGE}", "Practice Portal", "Client file"),
+        (f"Client file - Practice Portal and 2 more pages - Profile 1 - {EDGE}", "Practice Portal", "Client file"),
+        (f"Sign in - Canada.ca - Profile 1 - {EDGE}", "Canada.ca", "Sign in"),
+        (f"Untitled and 1 more page - Profile 1 - {EDGE}", "Microsoft Edge", "Untitled"),
+        # Les mêmes en français, d'après les textes d'Edge (fr.pak)
+        (f"Facture - Mon Espace - Personnel – {EDGE}", "Mon Espace", "Facture"),
+        (f"Facture - Mon Espace et 1 page supplémentaire - Travail – {EDGE}", "Mon Espace", "Facture"),
+        (f"Facture - Mon Espace et 3 pages de plus - Profil\xa01 – {EDGE}", "Mon Espace", "Facture"),
+        (f"Accueil / X et 3 pages de plus - Personnel – {EDGE}", "X", "Accueil / X"),
+        # Un profil porte le nom qu'on veut, même celui d'un site connu
+        (f"Budget 2027 - Notion - {EDGE}", "Microsoft Edge", "Budget 2027"),
+        # Rien à retirer : le titre finit par le nom du site
+        ("Facture - Mon Espace - Microsoft Edge", "Mon Espace", "Facture"),
+        ("Facture - Mon Espace et 3 pages de plus - Google Chrome", "Google Chrome", None),
+    ],
+)
+def test_edge_profile_is_not_taken_for_the_site(title, tool, window):
+    from workprint_server.labeling import Labeler
+    from workprint_server.pages_audit import _short_title
+
+    exe = ("chrome.exe", "Google Chrome") if title.endswith("Chrome") else ("msedge.exe", "Microsoft Edge")
+    assert Labeler({}).activity(*exe, title)[0] == tool
+    if window is not None:
+        assert _short_title(title, tool) == window
+
+
 def test_freelance_tools_are_named_at_the_detailed_level():
     """Sans l'adresse des pages (niveau Détaillé), le titre suffit pour les outils d'une freelance tech."""
     from workprint_server.labeling import Labeler, load_catalog

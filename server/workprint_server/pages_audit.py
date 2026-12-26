@@ -11,6 +11,7 @@ from datetime import date, datetime, timedelta
 
 from . import analytics as A
 from . import icons_svg as S
+from .labeling import page_title
 from .pages import BLUE, Ctx, empty, not_started
 from .ui import NB, chain, dur, esc, hd, ic, lead, num, page, plural
 
@@ -384,9 +385,7 @@ def export_cols(level: str) -> list[tuple[str, str, str]]:
 
 
 def _short_title(title: str, label: str) -> str:
-    t = (title or "").strip()
-    for sep in (" - Google Chrome", " - Microsoft Edge", " — Mozilla Firefox", " - Mozilla Firefox"):
-        t = t.replace(sep, "")
+    t = page_title(title)
     if " - " in t:
         first, rest = (x.strip() for x in t.split(" - ", 1))
         if label.lower() in rest.lower() or "." in first:

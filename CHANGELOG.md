@@ -9,6 +9,8 @@
 - Passage type : la frappe apparaît à sa place (coller dans Claude, taper le prompt, puis recopier la
   réponse), et non toujours à la fin.
 - « Tapé à la main » ne montre plus un outil à « 0 min ».
+- Edge : le nom du profil (« Personnel », « Profil 1 ») n'est plus pris pour le site, et « et 2 pages de plus »
+  ne fait plus partie de son nom.
 
 ## 2.0.0 (2026-12-20)
 

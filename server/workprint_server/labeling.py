@@ -16,6 +16,8 @@ CATALOG_PATH = Path(__file__).with_name("catalog.json")
 UNCATEGORIZED = "Non classé"
 UNKNOWN_APP = "Non identifié"
 BROWSER_SUFFIX = re.compile(r"\s+[-—–]\s+(Google Chrome|Microsoft\u200b? Edge|Mozilla Firefox|Brave|Opera|Vivaldi)\s*$")
+# Ce qu'Edge ajoute au titre quand la fenêtre a plusieurs onglets
+MORE_PAGES = re.compile(r"\s+(?:and (?:1 more page|\d+ more pages)|et (?:1 page supplémentaire|\d+ pages? de plus))$")
 TITLE_SEPARATORS = re.compile(r"\s+(?:[-—–|·•])\s+")
 
 
@@ -28,10 +30,23 @@ def site_name(host: str) -> str:
     return name[:1].upper() + name[1:]
 
 
+def page_title(title: str) -> str:
+    """Titre de la page, sans ce que le navigateur ajoute.
+
+    Edge ajoute aussi le nom du profil, choisi par la personne, et le nombre d'autres onglets :
+    « Facture - Mon Espace et 2 pages de plus - Personnel – Microsoft Edge » → « Facture - Mon Espace ».
+    On le reconnaît au caractère invisible qu'il écrit dans son nom."""
+    title = (title or "").strip()
+    page = BROWSER_SUFFIX.sub("", title)
+    if "\u200b" in title[len(page) :]:
+        page = MORE_PAGES.sub("", page.rpartition(" - ")[0] or page)
+    return page.strip()
+
+
 def site_in_title(title: str) -> str:
     """Nom du site en fin de titre d'onglet (« … | Dribbble » → « Dribbble »), s'il ressemble à un nom :
     court, avec une majuscule, sans adresse e-mail ni chiffres seuls. Sinon une chaîne vide."""
-    parts = TITLE_SEPARATORS.split(BROWSER_SUFFIX.sub("", title or "").strip())
+    parts = TITLE_SEPARATORS.split(page_title(title))
     if len(parts) < 2:
         return ""
     name = parts[-1].strip()
@@ -85,13 +100,12 @@ class Labeler:
         mot connu du titre, puis adresse de la page (niveau Complet), puis nom du site en fin de titre."""
         exe = (exe or "").lower()
         if exe in self.browsers:
-            low = (title or "").lower()
+            low = page_title(title).lower()
             for keyword, label, category in self.title_keywords:
                 if keyword in low:
                     return label, category
-            bare = BROWSER_SUFFIX.sub("", title or "").strip().lower()
             for suffix, label, category in self.title_suffixes:
-                if bare.endswith(suffix):
+                if low.endswith(suffix):
                     return label, category
             hit = self.site(url) or ((site_in_title(title), UNCATEGORIZED) if site_in_title(title) else None)
             if hit:
