@@ -1062,9 +1062,20 @@ def test_unreadable_ceiling_does_not_replace_the_chosen_level(tmp_path, monkeypa
     assert db.settings()["level"] == "detailed"
 
 
+def test_unreadable_ceiling_once_removed_gives_back_even_complete(tmp_path, monkeypatch):
+    """Une limite illisible n'a jamais baissé le niveau enregistré : la retirer rend le niveau choisi, même Complet."""
+    db = running_db(tmp_path, "complete")
+    monkeypatch.setenv(CEILING, "bidon")
+    assert not db.cap_level()
+    db.record(_ev(T0))
+    monkeypatch.delenv(CEILING)
+    db.record(_ev(T0 + 100))
+    assert [r["text"] for r in db.query("SELECT text FROM copies ORDER BY ts")] == ["", "x"]
+
+
 @pytest.mark.parametrize(("now", "titles"), [("detailed", ["Suivi.xlsx - Excel"]), ("essential", [""])])
 def test_erasing_what_is_above_the_level_never_changes_it(tmp_path, monkeypatch, now, titles):
-    """« Effacer ce qui a été noté en plus » suit le niveau du moment, même depuis une page ouverte avant."""
+    """« Effacer ce qui a été noté en plus » efface au-dessus du niveau montré, sans toucher au réglage."""
     monkeypatch.setenv("WORKPRINT_DATA", str(tmp_path))
     db, c = _api(tmp_path, datetime(2026, 6, 1, 15), **RUNNING, level="complete")
     db.record([*_events(), {"type": "shot", "ts": T0, "app": "excel.exe", "file": "a.jpg"}])
@@ -1074,8 +1085,46 @@ def test_erasing_what_is_above_the_level_never_changes_it(tmp_path, monkeypatch,
     db.cap_level()
     if now != "detailed":
         c.post("/api/level", headers=POST, json={"level": now})
-    assert c.post("/api/erase-extra", headers=POST, json={}).status_code == 200
+        old_page = c.post("/api/erase-extra", headers=POST, json={"shown": "detailed"})
+        assert old_page.status_code == 409 and db.settings()["level"] == now
+    assert c.post("/api/erase-extra", headers=POST, json={"shown": now}).status_code == 200
     assert db.settings()["level"] == now
     assert [(r["title"], r["url"]) for r in db.query("SELECT title, url FROM focus")] == [(t, "") for t in titles]
     assert not any(r["text"] for r in db.query("SELECT text FROM typing"))
     assert not db.query("SELECT 1 FROM shots") and not (tmp_path / "captures" / "a.jpg").exists()
+
+
+@pytest.mark.parametrize(
+    ("ceiling", "shown", "then", "now"),
+    [
+        ("detailles", "essential", "detaille", "detailed"),  # limite illisible corrigée : le niveau choisi reprend
+        ("bidon", "essential", None, "complete"),  # ou retirée
+        ("detaille", "detailed", "bidon", "essential"),  # l'inverse : la page montrait moins que ce qui partirait
+        ("detaille", None, "detaille", "detailed"),  # sans niveau montré
+    ],
+)
+def test_erasing_is_refused_if_the_level_changed_since_the_page_was_opened(
+    tmp_path, monkeypatch, ceiling, shown, then, now
+):
+    """Jamais « c'est fait » sans effacer, ni plus que ce que la page montrait : la demande est refusée et le dit."""
+    monkeypatch.setenv("WORKPRINT_DATA", str(tmp_path))
+    db, c = _api(tmp_path, datetime(2026, 6, 1, 15), **RUNNING, level="complete")
+    db.record([*_events(), {"type": "shot", "ts": T0, "app": "excel.exe", "file": "a.jpg"}])
+    (tmp_path / "captures").mkdir()
+    (tmp_path / "captures" / "a.jpg").write_bytes(b"jpg")
+    tables = ("focus", "copies", "typing", "clicks", "net", "shots", "settings")
+
+    def content():
+        return [[tuple(r) for r in db.query(f"SELECT * FROM {t}")] for t in tables]
+
+    monkeypatch.setenv(CEILING, ceiling)
+    db.cap_level()
+    before = content()
+    if then:
+        monkeypatch.setenv(CEILING, then)
+    else:
+        monkeypatch.delenv(CEILING)
+    assert Audit.load(db.settings()).level == now
+    r = c.post("/api/erase-extra", headers=POST, json={"shown": shown} if shown else {})
+    assert r.status_code == 409 and "Rien n’a été effacé" in r.json()["detail"]
+    assert content() == before and (tmp_path / "captures" / "a.jpg").exists()

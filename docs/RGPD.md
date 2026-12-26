@@ -47,16 +47,19 @@ plus basse l'emporte.
 - L'écran de démarrage et Paramètres montrent les niveaux bloqués, avec la raison.
 - La limite est appliquée par la collecte, au moment d'écrire dans la base, au lancement de l'audit et à
   chaque changement de niveau.
-- Si elle est illisible ou si sa valeur est inconnue (accès refusé, faute de frappe), seul Essentiel est
-  permis tant qu'elle n'est pas corrigée, et l'écran le dit. Le niveau choisi avant reprend ensuite, si la
-  limite le permet ; Paramètres le signale et propose de rester au niveau Essentiel.
 - Posée pendant un audit d'un niveau plus haut, elle s'applique tout de suite, sans relancer Workprint. Ce
   qui était encore en mémoire est écrit sans les détails qui la dépassent. Le niveau de l'audit baisse pour
   de bon : si la limite est retirée, il ne remonte pas tout seul, c'est à la personne de le changer.
+- Si elle est illisible ou si sa valeur est inconnue (accès refusé, faute de frappe), seul Essentiel est
+  permis tant qu'elle n'est pas corrigée ou retirée, et l'écran le dit. Dans ce cas, le niveau choisi avant
+  n'est pas perdu : il reprend ensuite tout seul, même Complet si la limite a été retirée ou le permet.
+  Paramètres le signale et propose de rester au niveau Essentiel.
 - Ce qui a déjà été noté au-dessus de la limite est gardé. Paramètres le signale et propose de l'effacer ;
-  « Effacer à la fin » et « Tout effacer maintenant » s'appliquent comme d'habitude. Comme après toute baisse
-  de niveau, le texte copié ou tapé n'apparaît plus dans Données ni dans les exports, même s'il est gardé.
-  Les titres de fenêtres et les adresses de pages déjà notés peuvent encore y figurer.
+  « Effacer à la fin » et « Tout effacer maintenant » s'appliquent comme d'habitude.
+- Comme après toute baisse de niveau, une partie de ce qui est gardé n'apparaît plus dans Données ni dans les
+  exports. Au niveau Détaillé, c'est le texte copié ou tapé. Au niveau Essentiel, ce sont aussi les adresses
+  de pages, les boutons cliqués et les sites contactés. Les titres de fenêtres déjà notés peuvent encore y
+  figurer aux deux niveaux, et les adresses de pages au niveau Détaillé.
 
 La limite n'empêche pas quelqu'un de modifier Workprint lui-même.
 

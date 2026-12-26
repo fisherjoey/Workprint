@@ -47,7 +47,7 @@ from .pages import days_page as _days_page
 from .pages_audit import data_page, export_cols, export_rows, overview_page, to_csv, to_json
 from .pages_setup import settings_page, start_page
 from .report import report
-from .ui import ceiling_note, letter_tile
+from .ui import NB, ceiling_note, letter_tile
 
 STATIC = Path(__file__).parent / "static"
 TICKET_TTL_S = 60
@@ -492,9 +492,16 @@ def create_app(
         if d.get("erase"):
             erase_above(level)
 
-    @action("/api/erase-extra", "level", needs_body=False)
+    @action("/api/erase-extra", "level")
     def api_erase_extra(d: dict):
-        erase_above(audit().level)  # le niveau du moment : une page ouverte avant ne peut pas le remonter
+        level = audit().level
+        if d.get("shown") != level:  # niveau montré par la page : une vérification, jamais un réglage
+            raise HTTPException(
+                409,
+                "Rien n’a été effacé%s: le niveau n’est plus celui que montre cette page. "
+                "Recharge-la avant de recommencer." % NB,
+            )
+        erase_above(level)
 
     @action("/api/settings", "settings")
     def api_settings(d: dict):

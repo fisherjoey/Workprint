@@ -562,37 +562,81 @@ def test_blocked_levels_are_shown_with_the_reason(tmp_path, monkeypatch, ceiling
     assert 'aria-pressed="true"' in _levels(settings)[now]
 
 
-def test_data_kept_above_the_ceiling_is_said_and_can_be_erased(tmp_path, monkeypatch):
+@pytest.mark.parametrize(
+    ("level", "ceiling", "kept", "said", "gone"),
+    [
+        ("complete", "detaille", "Complet", "Au niveau Détaillé, le texte copié ou tapé n’apparaît plus", ["text"]),
+        (
+            "complete",
+            "essentiel",
+            "Complet",
+            "Au niveau Essentiel, le texte copié ou tapé, les adresses de pages, les boutons cliqués et les sites "
+            "contactés n’apparaissent plus",
+            ["text", "url", "click", "host"],
+        ),
+        (
+            "detailed",
+            "essentiel",
+            "Détaillé",
+            "Au niveau Essentiel, les boutons cliqués et les sites contactés n’apparaissent plus",
+            ["click", "host"],
+        ),
+    ],
+    ids=["complet-puis-detaille", "complet-puis-essentiel", "detaille-puis-essentiel"],
+)
+def test_data_kept_above_the_ceiling_is_said_and_can_be_erased(tmp_path, monkeypatch, level, ceiling, kept, said, gone):
+    """Ce qui est gardé mais ne se voit plus dans Données ni dans les exports est nommé (voir docs/RGPD.md)."""
     monkeypatch.setenv("WORKPRINT_DATA", str(tmp_path))
-    db = _db(tmp_path, **_running(date(2026, 6, 1), level="complete"))
+    db = _db(tmp_path, **_running(date(2026, 6, 1), level=level))
     t = _ts(date(2026, 6, 1), 9)
-    url = "https://exemple.fr/compte"
+    marks = {
+        "title": "Mes comptes",
+        "text": "Bonjour Paul",
+        "url": "https://exemple.fr/compte",
+        "click": "Valider le virement",
+        "host": "portail.exemple.fr",
+    }
+    if level != "complete":
+        del marks["text"], marks["url"]  # jamais notés à ce niveau
+    app = {"app": "chrome.exe"}
     db.record(
         [
-            {"type": "focus", "start": t - 5, "end": t + 60, "app": "chrome.exe", "title": "Mes comptes", "url": url},
-            {"type": "copy", "ts": t, "app": "chrome.exe", "text": "texte copié"},
+            {"type": "focus", "start": t - 5, "end": t + 60, "title": marks["title"], "url": marks.get("url"), **app},
+            {"type": "copy", "ts": t, "text": marks.get("text"), **app},
+            {"type": "click", "ts": t + 10, "control": "Bouton", "name": marks["click"], **app},
+            {"type": "net", "start": t, "end": t + 5, "host": marks["host"], "port": 443, **app},
         ]
     )
     c = _client(db, datetime(2026, 6, 2, 10))
-    kept = "Ce qui a déjà été noté au niveau Complet est gardé"
-    assert kept not in _text(c.get("/parametres").text)
-    monkeypatch.setenv("WORKPRINT_NIVEAU_MAX", "detaille")
+
+    def missing() -> list[str]:
+        bodies = [c.get(path).text for path in ("/donnees", "/export.csv", "/export.json")]
+        absent = [[k for k, mark in marks.items() if mark not in body] for body in bodies]
+        assert absent[0] == absent[1] == absent[2]
+        return absent[0]
+
+    keeps = "Ce qui a déjà été noté au niveau %s est gardé" % kept
+    assert keeps not in _text(c.get("/parametres").text) and missing() == []
+    monkeypatch.setenv("WORKPRINT_NIVEAU_MAX", ceiling)
     html = c.get("/parametres").text
-    assert kept in _text(html) and '<button type="button" data-act="extra">' in html  # aucun niveau dans la demande
-    assert "le texte copié ou tapé n’apparaît plus dans Données ni dans les exports" in _text(html)
-    for path in ("/donnees", "/export.csv", "/export.json"):
-        body = c.get(path).text
-        assert "texte copié" not in body and "Mes comptes" in body and url in body, path  # voir docs/RGPD.md
-    c.post("/api/erase-extra", headers={"Origin": "http://127.0.0.1:8765", "Sec-Fetch-Site": "same-origin"}, json={})
+    assert keeps in _text(html)
+    assert said + " dans Données ni dans les exports." in _text(html)
+    assert missing() == gone
+    shown = re.search(r'<button type="button" data-act="extra" data-shown="(\w+)">', html)[1]  # le niveau montré
+    post = {"Origin": "http://127.0.0.1:8765", "Sec-Fetch-Site": "same-origin"}
+    assert c.post("/api/erase-extra", headers=post, json={"shown": shown}).status_code == 200
     assert not db.query("SELECT 1 FROM copies WHERE text != ''")
-    assert kept not in _text(c.get("/parametres").text)
+    assert bool(db.query("SELECT 1 FROM clicks")) == bool(db.query("SELECT 1 FROM net")) == ("click" not in gone)
+    assert db.settings()["level"] == level
+    assert keeps not in _text(c.get("/parametres").text)
 
 
 def test_level_kept_during_an_unreadable_ceiling_is_said(tmp_path, monkeypatch):
-    """La limite sera corrigée et le niveau choisi reprendra : c'est dit, et on peut rester à Essentiel."""
+    """La limite corrigée ou retirée, le niveau choisi reprendra : c'est dit, et on peut rester à Essentiel."""
     db = _db(tmp_path, **_running(date(2026, 6, 1)))
     c = _client(db, datetime(2026, 6, 2, 10))
-    said, stay = "Le niveau Détaillé que tu avais choisi reprendra", 'data-act="stay"'
+    said = "Le niveau Détaillé que tu avais choisi reprendra quand la limite sera corrigée ou retirée"
+    stay = 'data-act="stay"'
     for ceiling, shown in (("detaille", False), ("essentiel", False), ("detailles", True)):
         monkeypatch.setenv("WORKPRINT_NIVEAU_MAX", ceiling)
         html = c.get("/parametres").text

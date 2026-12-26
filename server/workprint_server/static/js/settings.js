@@ -78,7 +78,7 @@
               run: function () { post('/api/duration', { duration: d[0] }).then(reload, fail); } }; }) });
       }
       if (act === 'extra') dialog({ title: 'Effacer ce qui a été noté en plus\u202f?', text: 'Ce qui a été noté au-dessus du niveau actuel sera supprimé de cet ordinateur. C’est définitif.', okLabel: 'Effacer', danger: true,
-        ok: function () { post('/api/erase-extra').then(reload, fail); } });
+        ok: function () { post('/api/erase-extra', { shown: a.dataset.shown }).then(reload, fail); } });
       if (act === 'stay') post('/api/level', { level: 'essential' }).then(reload, fail);
       if (act === 'stop' && a.dataset.cancel) dialog({ title: 'Annuler l’audit\u202f?', text: 'L’audit ne commencera pas et rien ne sera noté. Tu pourras en lancer un autre depuis l’écran de démarrage.',
         okLabel: 'Annuler l’audit', noLabel: 'Garder l’audit', danger: true,
