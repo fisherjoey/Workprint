@@ -1,7 +1,7 @@
 """Base SQLite locale : tout ce que Workprint enregistre reste dans ce fichier, sur ce PC.
 
 Les horodatages sont en secondes epoch (UTC). Les textes (titres, texte copié ou tapé) sont
-masqués ici (mask.py) avant d'être écrits, et seulement si le niveau choisi les autorise.
+masqués ici (mask.py, puis names.py) avant d'être écrits, et seulement si le niveau choisi les autorise.
 `record` relit les réglages à chaque écriture : rien n'est écrit hors de l'audit (avant le début,
 après l'arrêt, après « Tout effacer »), ni pour un logiciel ou un site exclu, ni au-delà du niveau.
 L'effacement est définitif : pages remises à zéro (secure_delete) et journal WAL vidé.
@@ -17,9 +17,11 @@ import threading
 import time
 from datetime import datetime
 from pathlib import Path
+from urllib.parse import unquote
 
 from .config import LEVELS_ORDER, Audit, normalize
 from .mask import mask
+from .names import HOST_MARK, Names
 
 log = logging.getLogger(__name__)
 
@@ -51,6 +53,7 @@ CREATE TABLE IF NOT EXISTS labels (
     kind TEXT, key TEXT, label TEXT, category TEXT, source TEXT,
     PRIMARY KEY (kind, key)
 );
+CREATE TABLE IF NOT EXISTS names (name TEXT PRIMARY KEY);
 """
 # Index des versions précédentes : les index UNIQUE commencent déjà par la colonne de temps.
 OLD_INDEXES = ("focus_t0", "copies_ts", "pastes_ts", "typing_t0", "clicks_ts", "net_t0")
@@ -70,6 +73,19 @@ EVENT_TABLES = {
 # Événements rattachés à un logiciel, effacés avec les fenêtres d'un site exclu.
 APP_EVENTS = ("copy", "paste", "typing", "click", "shot")
 
+# Colonnes de texte libre, où les noms de la liste sont masqués (la frappe est traitée à part, voir _typed).
+NAME_COLUMNS = (
+    ("focus", "title"),
+    ("focus", "url"),
+    ("copies", "text"),
+    ("clicks", "name"),
+    ("clicks", "automation_id"),
+    ("net", "host"),
+)
+PIECES_S = 600  # un nom tapé en plusieurs fois est reconnu si la frappe reprend dans les 10 min
+PIECES_LEN = 300  # longueur de la frappe précédente relue pour ça
+HOST_PART = re.compile(r"(?:[A-Za-z][\w+.-]*://)?[^/]*")
+
 SHOT_NAME = re.compile(r"[\w-]{1,60}\.jpg")
 CHECKPOINT_TIMEOUT_MS = 2000
 CHECKPOINT_RETRY_S = 600
@@ -81,15 +97,18 @@ def to_epoch(value) -> float:
     return datetime.fromisoformat(str(value).replace("Z", "+00:00")).timestamp()
 
 
-def _m(value, size: int) -> str:
-    """Texte libre : masqué (IBAN, cartes, n° de sécu) PUIS coupé, pour ne jamais garder un morceau de numéro."""
-    return mask(str(value or "")[:20000])[:size]
+def _m(value, size: int, names: Names) -> str:
+    """Texte libre : masqué (IBAN, cartes, n° de sécu, noms de la liste) PUIS coupé, pour ne jamais en garder un morceau."""
+    return names.mask(mask(str(value or "")[:20000]))[:size]
 
 
-def _url(value) -> str:
+def _url(value, names: Names) -> str:
     """Adresse sans paramètres ni ancre : les jetons (liens de connexion, réinitialisation) n'y sont pas gardés."""
-    url = str(value or "").split("#", 1)[0].split("?", 1)[0]
-    return _m(url, 500)
+    url = mask(str(value or "").split("#", 1)[0].split("?", 1)[0][:20000])
+    plain = unquote(url)  # « C%C3%B4t%C3%A9 » → « Côté »
+    end = HOST_PART.match(plain).end()
+    clean = names.mask(plain[:end], HOST_MARK) + names.mask(plain[end:])
+    return (url if clean == plain else clean)[:500]
 
 
 def _like(key: str) -> str:
@@ -117,6 +136,7 @@ class Database:
         self._local = threading.local()
         self._write_lock = threading.Lock()
         self._retrying = False
+        self._listed = Names()
         with self.conn() as c:
             c.executescript(SCHEMA)
             for name in OLD_INDEXES:
@@ -163,6 +183,7 @@ class Database:
         (ou `level` s'il est plus bas) : un envoi qui croise une baisse de niveau ne ressuscite rien.
         """
         counts: dict[str, int] = {"rejected": 0, "dropped": 0}
+        rewritten = False
         with self._write_lock, self.conn() as c:
             stored = {r["key"]: json.loads(r["value"]) for r in c.execute("SELECT key, value FROM settings")}
             audit = Audit.load(stored)
@@ -172,6 +193,7 @@ class Database:
             detailed = level in ("detailed", "complete")
             complete = level == "complete"
             hidden = self._excluded_spans(audit, events)
+            names = self._names(c)
             for ev in events:
                 kind = ev.get("type") if isinstance(ev, dict) else None
                 try:
@@ -202,9 +224,9 @@ class Database:
                                 t1 - t0,
                                 app,
                                 _s(ev.get("app_name"), 120),
-                                _m(ev.get("title"), 300) if detailed else "",
+                                _m(ev.get("title"), 300, names) if detailed else "",
                                 _s(ev.get("doc_ext"), 8) if detailed else "",
-                                _url(ev.get("url")) if complete else "",
+                                _url(ev.get("url"), names) if complete else "",
                             ),
                         )
                     elif kind == "idle":
@@ -213,16 +235,19 @@ class Database:
                     elif kind == "session":
                         c.execute("INSERT OR IGNORE INTO sessions VALUES (?,?)", (t, _s(ev.get("kind"), 16)))
                     elif kind == "copy":
-                        text = _m(ev.get("text"), 2000) if complete else ""
+                        text = _m(ev.get("text"), 2000, names) if complete else ""
                         c.execute("INSERT OR IGNORE INTO copies VALUES (?,?,?)", (t, app, text))
                     elif kind == "paste":
                         c.execute("INSERT OR IGNORE INTO pastes VALUES (?,?)", (t, app))
                     elif kind == "typing":
                         t0, t1 = to_epoch(ev["start"]), to_epoch(ev["end"])
-                        text = _m(ev.get("text"), 4000) if complete else ""
+                        text = ""
+                        if complete:
+                            text, joined = self._typed(c, names, app, t0, mask(str(ev.get("text") or "")[:20000]))
+                            rewritten = rewritten or joined
                         c.execute(
                             "INSERT OR IGNORE INTO typing VALUES (?,?,?,?,?,?)",
-                            (t0, t1, app, int(ev.get("keys", 0)), int(ev.get("deletes", 0)), text),
+                            (t0, t1, app, int(ev.get("keys", 0)), int(ev.get("deletes", 0)), text[:4000]),
                         )
                     elif kind == "click":
                         if not detailed:
@@ -233,8 +258,8 @@ class Database:
                                 t,
                                 app,
                                 _s(ev.get("control"), 40),
-                                _m(ev.get("name"), 80),
-                                _s(ev.get("automation_id"), 60),
+                                _m(ev.get("name"), 80, names),
+                                names.mask(_s(ev.get("automation_id"), 60)),
                             ),
                         )
                     elif kind == "net":
@@ -246,7 +271,7 @@ class Database:
                                 t,
                                 to_epoch(ev["end"]),
                                 app,
-                                _s(ev.get("host"), 255).lower(),
+                                names.mask(_s(ev.get("host"), 255).lower(), HOST_MARK),
                                 int(ev.get("port", 0)),
                                 int(ev.get("samples", 1)),
                                 int(bool(ev.get("lan"))),
@@ -264,7 +289,87 @@ class Database:
                     counts[kind] = counts.get(kind, 0) + 1
                 except (KeyError, ValueError, TypeError, AttributeError, OverflowError):
                     counts["rejected"] += 1
+        if rewritten:
+            self._wipe()  # le début du nom, déjà écrit, ne reste pas dans le journal
         return counts
+
+    # -- noms à masquer ---------------------------------------------------------------
+    def names(self) -> list[str]:
+        return [r["name"] for r in self.query("SELECT name FROM names ORDER BY name")]
+
+    def _names(self, c: sqlite3.Connection) -> Names:
+        """La liste, relue à chaque écriture comme les réglages, et préparée à nouveau si elle a changé."""
+        listed = tuple(r["name"] for r in c.execute("SELECT name FROM names ORDER BY name"))
+        if listed != self._listed.names:
+            self._listed = Names(listed)
+        return self._listed
+
+    def add_names(self, names: list[str]) -> None:
+        """Ajoute des noms à la liste et les masque aussi, définitivement, dans ce qui a déjà été noté."""
+        with self._write_lock, self.conn() as c:
+            c.executemany("INSERT OR IGNORE INTO names VALUES (?)", [(name,) for name in names])
+            self._mask_recorded(c, self._names(c))
+        self._wipe()
+
+    def remove_names(self, names: list[str] | None = None) -> None:
+        """Retire des noms de la liste (tous sans argument). Ce qui a été masqué le reste."""
+        with self._write_lock, self.conn() as c:
+            if names is None:
+                c.execute("DELETE FROM names")
+            else:
+                c.executemany("DELETE FROM names WHERE name=?", [(name,) for name in names])
+        self._wipe()
+
+    def recent_titles(self, limit: int = 5000) -> list[str]:
+        sql = "SELECT title FROM focus WHERE title != '' GROUP BY title ORDER BY max(t0) DESC LIMIT ?"
+        return [r["title"] for r in self.query(sql, (limit,))]
+
+    @staticmethod
+    def _mask_recorded(c: sqlite3.Connection, names: Names) -> None:
+        for table, column in NAME_COLUMNS:
+            known: dict[str, str] = {}
+            changes = []
+            for rowid, old in c.execute(f"SELECT rowid, {column} FROM {table} WHERE {column} != ''"):
+                if old not in known:
+                    known[old] = (
+                        _url(old, names)
+                        if column == "url"
+                        else names.mask(old, HOST_MARK)
+                        if column == "host"
+                        else names.mask(old)
+                    )
+                if known[old] != old:
+                    changes.append((known[old], rowid))
+            # deux hôtes masqués au même instant deviennent la même ligne : une seule est gardée
+            c.executemany(f"UPDATE OR REPLACE {table} SET {column}=? WHERE rowid=?", changes)
+        pieces: list[sqlite3.Row] = []
+        for r in [*c.execute("SELECT rowid, app, t0, t1, text FROM typing WHERE text != '' ORDER BY app, t0"), None]:
+            if pieces and (r is None or r["app"] != pieces[-1]["app"] or r["t0"] - pieces[-1]["t1"] > PIECES_S):
+                Database._rewrite(c, pieces, names.mask_pieces([p["text"] for p in pieces]))
+                pieces = []
+            pieces.append(r)
+
+    @staticmethod
+    def _rewrite(c: sqlite3.Connection, pieces: list[sqlite3.Row], texts: list[str]) -> bool:
+        changes = [(text, p["rowid"]) for p, text in zip(pieces, texts, strict=True) if text != p["text"]]
+        c.executemany("UPDATE typing SET text=? WHERE rowid=?", changes)
+        return bool(changes)
+
+    def _typed(self, c: sqlite3.Connection, names: Names, app: str, t0: float, text: str) -> tuple[str, bool]:
+        """Texte tapé, masqué avec ce qui vient d'être tapé dans le même logiciel : une pause, un clic ou un
+        long texte coupent la frappe, parfois au milieu d'un nom. Vrai si la frappe précédente a été réécrite."""
+        if not names.names or not text:
+            return text, False
+        before: list[sqlite3.Row] = []
+        for r in c.execute(
+            "SELECT rowid, text FROM typing WHERE app=? AND t0<? AND t1>=? AND text != '' ORDER BY t0 DESC",
+            (app, t0, t0 - PIECES_S),
+        ):
+            before.insert(0, r)
+            if sum(len(p["text"]) for p in before) >= PIECES_LEN:
+                break
+        *texts, text = names.mask_pieces([p["text"] for p in before] + [text])
+        return text, self._rewrite(c, before, texts)
 
     @staticmethod
     def _excluded_spans(audit: Audit, events: list[dict]) -> list[tuple[str, float, float]]:
@@ -423,12 +528,13 @@ class Database:
         return files
 
     def erase_all(self) -> None:
-        """« Tout effacer » : relevés, icônes, étiquettes ajoutées et réglages (l'audit est à relancer)."""
+        """« Tout effacer » : relevés, icônes, étiquettes ajoutées, noms à masquer et réglages (l'audit est à relancer)."""
         with self._write_lock, self.conn() as c:
             for table in EVENT_TABLES:
                 c.execute(f"DELETE FROM {table}")
             c.execute("DELETE FROM icons")
             c.execute("DELETE FROM labels WHERE source IS NOT 'catalog'")
+            c.execute("DELETE FROM names")
             c.execute("DELETE FROM settings")
         with self._write_lock:
             self.conn().execute("VACUUM")

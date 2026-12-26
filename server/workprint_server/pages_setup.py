@@ -67,6 +67,28 @@ def _never(texts) -> str:
     )
 
 
+def names_card(ctx: Ctx) -> str:
+    """Noms à masquer, sur Démarrage et dans Paramètres : la page dit combien il y en a, jamais lesquels."""
+    n = len(ctx.db.names())
+    return (
+        '<div class="sc wp-names"><div class="wp-nh"><h2 class="t hx">Noms à masquer</h2><span class="tag wp-ncount" role="status">%s</span>'
+        '<button type="button" class="cp wp-nsee" aria-expanded="false" aria-controls="wp-nlist"%s>Voir la liste</button>'
+        '<button type="button" class="cp wp-nadd" aria-expanded="false" aria-controls="wp-nform">Ajouter des noms</button></div>'
+        '<p class="tx">Chaque nom de ta liste (clients, patients…) devient [CLIENT] avant d’être écrit, à tous les niveaux. '
+        "<b>Un nom qui n’est pas dans la liste n’est pas masqué</b>, ni un nom abrégé ou mal orthographié, ni ce que montre une capture d’écran.</p>"
+        '<div id="wp-nform" class="wp-nform" hidden><div><textarea class="wp-text wp-ntext" rows="8" spellcheck="false" autocomplete="off" autocapitalize="off" '
+        'aria-label="Noms à masquer, un par ligne" placeholder="Un nom par ligne&#10;Marie Dupont&#10;Martin, Paul"></textarea>'
+        '<div class="wp-pf"><button type="button" class="bt wp-ngo" disabled>Masquer ces noms</button>'
+        '<label class="cp wp-nfile"><input type="file" class="vh" accept=".txt,.csv">Lire un fichier (.txt, .csv)</label>'
+        '<button type="button" class="h wp-excancel wp-ncancel">Fermer</button></div></div>'
+        '<ul class="wp-list wp-nhelp"><li>« Marie Dupont » masque aussi « Dupont, Marie » et « DUPONT_Marie.pdf », mais pas « Dupont » tout seul%s: ajoute-le si besoin.</li>'
+        "<li>Ce qui a déjà été noté est masqué aussi, tout de suite et pour de bon. Retirer un nom ne le fait pas réapparaître.</li>"
+        "<li>La liste reste sur cet ordinateur, avec les relevés. Elle n’est jamais exportée, et « Tout effacer » l’efface aussi.</li></ul></div>"
+        '<div id="wp-nlist" class="wp-nlist" hidden></div>'
+        '<p class="wp-nmsg" role="status" hidden></p><p class="wp-nerr" role="alert" hidden></p></div>'
+    ) % ("%s dans la liste" % (plural(n, "nom") if n else "Aucun nom"), "" if n else " hidden", NB)
+
+
 def start_page(ctx: Ctx) -> str:
     lv = LEVELS_ORDER.index(ctx.settings.get("level") or "detailed")
     cards = "".join(
@@ -127,7 +149,7 @@ def start_page(ctx: Ctx) -> str:
         '<ul class="wp-list" style="display:flex;flex-wrap:wrap;gap:10px 22px;margin-top:16px;padding-top:14px;border-top:1px solid #E6E7EB">%s</ul></div>'
         '<div class="sc wp-audit"><h2 class="t hx" id="wp-dur">Durée de l’audit</h2>'
         '<div role="radiogroup" aria-labelledby="wp-dur" class="wp-drows">%s</div>'
-        '<div class="wp-when">Dès que tu lances l’audit, jusqu’au <b class="wp-end">%s</b><span>Ensuite, les week-ends et jours fériés ne comptent pas.</span></div></div></section>'
+        '<div class="wp-when">Dès que tu lances l’audit, jusqu’au <b class="wp-end">%s</b><span>Ensuite, les week-ends et jours fériés ne comptent pas.</span></div></div>%s</section>'
         '<div style="display:flex;flex-direction:column;align-items:center;gap:18px;margin-top:40px"><label class="wp-ok" style="display:flex;align-items:center;gap:12px;font-size:14.5px;cursor:pointer;user-select:none">'
         '<input type="checkbox" class="wp-okc"><span class="box" aria-hidden="true" style="display:grid;place-items:center;width:22px;height:22px;border-radius:6px"><span class="tick" style="line-height:0">%s</span></span>'
         "J’ai compris ce qui est noté, et tout reste sur cet ordinateur.</label>"
@@ -143,9 +165,10 @@ def start_page(ctx: Ctx) -> str:
         never,
         "".join(rows),
         esc(sel_end),
+        names_card(ctx),
         S.TICK,
     )
-    return page("Démarrage", "setup", "start", body, script="start", show_tabs=False)
+    return page("Démarrage", "setup", "start", body, script=("start", "names"), show_tabs=False)
 
 
 def _points(ctx: Ctx, days: list[date]) -> list[tuple[str, date, date]]:
@@ -406,8 +429,8 @@ def settings_page(ctx: Ctx) -> str:
         '<div class="cc"><h1 class="ld">%s</h1></div>' % title
         + frise
         + actions
-        + '<section class="sb wp-set" style="margin-top:30px">%s%s%s</section>' % (c1, c2, c3)
+        + '<section class="sb wp-set" style="margin-top:30px">%s%s%s%s</section>' % (c1, c2, c3, names_card(ctx))
         + sl
         + modal
     )
-    return page("Paramètres", "setup", "settings", body, script=("modal", "settings"), banner=ctx.banner())
+    return page("Paramètres", "setup", "settings", body, script=("modal", "settings", "names"), banner=ctx.banner())

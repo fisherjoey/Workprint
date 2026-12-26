@@ -40,6 +40,7 @@ from .config import (
 )
 from .db import Database
 from .labeling import Labeler
+from .names import HOST_MARK, MARK, MAX_NAMES, doubts, parse_names
 from .pages import Ctx, today_page
 from .pages import days_page as _days_page
 from .pages_audit import data_page, export_cols, export_rows, overview_page, to_csv, to_json
@@ -542,6 +543,12 @@ def create_app(
         key = exe or normalize(raw)  # un navigateur ou un logiciel par son .exe ; sinon un site, par un mot
         if not exe and len(key) < 3:
             raise HTTPException(400, "Nom trop court : 3 caractères au moins")
+        if not exe and (HOST_MARK in key or normalize(MARK) in key):
+            raise HTTPException(
+                400,
+                "Un nom de ta liste est masqué dans ce site\u202f: Workprint ne pourrait pas le reconnaître. "
+                "Retire ce nom de la liste, ouvre le site, exclus-le, puis remets le nom.",
+            )
         if not _seen(key, exe):  # un nom au hasard n'exclurait rien : seulement ce qui a été vu sur ce PC
             raise HTTPException(400, "Choisis un logiciel ou un site déjà vu sur cet ordinateur.")
         excl = [e for e in db.settings().get("excluded") or [] if isinstance(e, dict) and e.get("key") != key]
@@ -555,6 +562,47 @@ def create_app(
     def api_unexclude(d: dict):
         excl = [e for e in db.settings().get("excluded") or [] if isinstance(e, dict) and e.get("key") != d.get("key")]
         db.set_settings(excluded=excl)
+
+    @app.get("/api/names")
+    def api_names():
+        """La liste, montrée seulement sur demande : aucune page ne la contient."""
+        return JSONResponse({"names": db.names()})
+
+    @action("/api/names", "settings")
+    def api_add_names(d: dict):
+        text = d.get("text")
+        try:
+            names, ignored = parse_names(text if isinstance(text, str) else "")
+        except ValueError as exc:
+            raise HTTPException(400, str(exc)) from exc
+        if not names:
+            raise HTTPException(400, "Aucun nom trouvé. Écris un nom par ligne.")
+        known = set(db.names())
+        names = [n for n in names if n not in known]
+        if len(known) + len(names) > MAX_NAMES:
+            raise HTTPException(400, "Trop de noms\u202f: %d au plus" % MAX_NAMES)
+        aside = {} if d.get("force") is True else doubts(names, db.recent_titles())
+        names = [n for n in names if n not in aside]
+        if names:
+            db.add_names(names)
+        return {
+            "added": len(names),
+            "example": names[0] if names else "",
+            "ignored": ignored,
+            "aside": [{"name": n, "why": why} for n, why in aside.items()],
+            "total": len(known) + len(names),
+        }
+
+    @action("/api/names/remove", "settings")
+    def api_remove_names(d: dict):
+        names = d.get("names")
+        if d.get("all") is True:
+            db.remove_names()
+        elif isinstance(names, list):
+            db.remove_names([str(n) for n in names])
+        else:
+            raise HTTPException(400, "Nom attendu")
+        return {"total": len(db.names())}
 
     @action("/api/erase", "erase", needs_body=False)
     def api_erase(d: dict):

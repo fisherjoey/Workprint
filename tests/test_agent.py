@@ -758,6 +758,21 @@ def test_clipboard_text_reads_only_the_global_block(monkeypatch):
     assert win32.clipboard_text() == "abc"
     buf.value = "x" * 30
     assert win32.clipboard_text() == "x" * 10  # jamais au-delà du bloc
+    buf = ctypes.create_unicode_buffer("x" * 5000)
+    monkeypatch.setattr(win32.kernel32, "GlobalSize", lambda h: 10_000)
+    assert win32.clipboard_text() == "x" * 5000  # la base masque, puis coupe
+
+
+def test_titles_and_labels_are_cut_by_the_base_not_before(monkeypatch):
+    """Coupés ici, un nom ou un IBAN à cheval sur la limite ne serait plus reconnu par le masquage."""
+    screen, agent = Screen(monkeypatch), ActivityAgent()
+    act = collectors.ActivityCollector(agent)
+    screen.fg = (10, 100, "x" * 294 + " Anne Côté")
+    act.sample(screen.now)
+    act.flush(screen.now + 5)
+    assert agent.of("focus")[0]["title"].endswith(" Anne Côté")
+    label = "x" * 75 + " Anne Côté"
+    assert click(monkeypatch, ClickAgent(), Clickable(label))[0]["name"] == label
 
 
 # -- sites visités ---------------------------------------------------------------------------
@@ -857,6 +872,23 @@ def test_internal_fields_are_never_written(make_agent):
     agent.flush()
     assert db.written()[0]["title"] == "Suivi.xlsx - Excel"
     assert not any(k.startswith("_") for k in db.written()[0])
+
+
+def test_listed_names_are_masked_in_what_the_agent_writes(make_agent, tmp_path):
+    from workprint_server.db import Database
+
+    db = Database(tmp_path / "workprint.sqlite")
+    db.set_settings(**RUNNING)
+    db.add_names(["Anne Côté"])
+    agent = make_agent(db)
+    agent.emit(focus(title="Côté, Anne - T1.pdf"))
+    agent.on_copy("excel.exe", T0 + 5, "Anne Côté")
+    for t, text in ((T0 + 10, "Bonjour Anne Cô"), (T0 + 20, "té,")):  # une pause au milieu du nom
+        agent.emit({"type": "typing", "start": t, "end": t + 3, "app": "excel.exe", "keys": 3, "text": text})
+        agent.flush()
+    assert db.query("SELECT title FROM focus")[0][0] == "[CLIENT] - T1.pdf"
+    assert db.query("SELECT text FROM copies")[0][0] == "[CLIENT]"
+    assert [r[0] for r in db.query("SELECT text FROM typing ORDER BY t0")] == ["Bonjour [CLIENT]", ","]
 
 
 def test_events_outside_the_audit_are_not_written(make_agent):

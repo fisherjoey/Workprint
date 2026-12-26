@@ -279,8 +279,8 @@ def clipboard_owner() -> tuple[int, int]:
     return int(hwnd), window_pid(hwnd)
 
 
-def clipboard_text(limit: int = 2000) -> str:
-    """Texte copié (niveau Complet seulement). Rien n'est lu pour une copie marquée privée."""
+def clipboard_text(limit: int = 20000) -> str:
+    """Texte copié (niveau Complet seulement), masqué puis coupé par la base. Rien n'est lu pour une copie marquée privée."""
     if clipboard_private():
         return ""
     if not user32.IsClipboardFormatAvailable(CF_UNICODETEXT):

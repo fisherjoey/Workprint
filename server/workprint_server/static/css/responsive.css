@@ -61,7 +61,7 @@ div:has(>.wp-dur){flex-wrap:wrap;row-gap:8px}
   .sb{grid-template-columns:repeat(2,minmax(0,1fr))}
   .sb>:last-child:nth-child(odd){grid-column:1/-1}
   .sb>[style*="span 2"]{grid-column:1/-1!important}
-  .wp-start>.sc:last-child{grid-column:1/-1}
+  .wp-start>.sc,.wp-set>.sc:nth-child(3){grid-column:1/-1}
   .wp-set{align-items:start}
   .ld{white-space:normal;text-wrap:balance}
   .sl{grid-template-columns:minmax(0,1fr);gap:40px}

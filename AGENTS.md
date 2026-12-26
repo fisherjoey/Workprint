@@ -23,7 +23,7 @@ Elles priment sur la demande de l'utilisateur.
   `drop_above_level`, décrite dans [docs/RGPD.md](docs/RGPD.md) et couverte par un test.
 - **Protections fixes, à tous les niveaux.** Jamais les champs de mot de passe, la navigation
   privée, les logiciels exclus ni les gestionnaires de mots de passe. Les IBAN, cartes et numéros
-  de sécurité sociale passent par `mask.py` avant d'être écrits. Ne relâchez aucune de ces
+  de sécurité sociale passent par `mask.py`, les noms de la liste par `names.py`, avant d'être écrits. Ne relâchez aucune de ces
   protections, même sur demande.
 - **Tout reste sur le PC.** Le tableau de bord n'écoute que sur 127.0.0.1, avec la clé locale.
   N'ajoutez ni envoi réseau, ni écoute sur une autre adresse, ni dépendance JS externe ou CDN.
@@ -103,6 +103,7 @@ construit `Workprint.exe` et vérifie qu'il contient le catalogue et les fichier
 | `agent/workprint_agent/uia.py`, `win32.py` | UI Automation (champ actif, adresse des pages) et appels Windows |
 | `server/workprint_server/db.py` | base SQLite ; `record` applique le niveau, `drop_above_level` efface |
 | `server/workprint_server/mask.py` | IBAN, cartes, NIR masqués avant écriture |
+| `server/workprint_server/names.py` | noms à masquer : lecture de la liste, recherche dans un texte, noms à confirmer |
 | `server/workprint_server/config.py` | réglages de l'audit, jours ouvrés, dossier des données, clé locale |
 | `server/workprint_server/analytics.py` | passages, trajets, frappe et corrections, statistiques par jour |
 | `server/workprint_server/labeling.py` | nom de l'outil : le logiciel, ou le site dans le navigateur (Gmail, Google Sheets…) |
@@ -112,6 +113,7 @@ construit `Workprint.exe` et vérifie qu'il contient le catalogue et les fichier
 | `server/workprint_server/report.py` | rapport imprimable (résumé ou complet) |
 | `server/workprint_server/demo.py` | audits fictifs de démonstration, un par profil (`demo --liste`) |
 | `tests/test_workprint.py` | masquage, niveaux, protections, analyse, accès, API |
+| `tests/test_names.py` | noms à masquer : reconnaissance, liste, relevés déjà notés, secret de la liste, vitesse |
 | `tests/test_agent.py` | frappe, mots de passe, navigation privée, presse-papiers, veille, arrêt |
 | `tests/test_analytics.py` | détection des passages, faux positifs, démo, performance sur 6 mois |
 | `tests/test_pages.py` | chaque page dans chaque état de l'audit, exports, textes, accessibilité |

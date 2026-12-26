@@ -2,6 +2,9 @@
 
 ## Non publié
 
+- Noms à masquer : une liste de noms (clients, patients…), collée ou lue dans un fichier, est remplacée par
+  `[CLIENT]` avant l'écriture, à tous les niveaux, et dans ce qui a déjà été noté. La liste reste sur le PC et
+  s'efface avec le reste. Un nom absent de la liste n'est pas masqué.
 - Démo : le profil par défaut est une freelance tech qui code avec Claude (VS Code, ChatGPT, Notion, Gmail,
   Linear, Stripe, Pennylane, X, LinkedIn, Figma, Slack) ; « comptable » reste disponible (`demo comptable`).
 - Catalogue : outils d'IA (catégorie « IA / Assistants »), de développement, de design et d'admin de freelance ;

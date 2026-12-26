@@ -76,6 +76,10 @@ qui avait été noté en plus.
 exclus, les gestionnaires de mots de passe. Les IBAN, numéros de carte et de sécurité sociale sont
 enregistrés masqués (`[IBAN]`, `[CARTE]`, `[N° SÉCU]`), jamais en clair. Voir [docs/RGPD.md](docs/RGPD.md).
 
+**Noms de clients** : on peut donner une liste de noms à masquer (collée, ou lue dans un fichier texte ou CSV).
+Chacun devient `[CLIENT]` avant d'être écrit, et dans ce qui a déjà été noté. Un nom qui n'est pas dans la liste n'est
+pas masqué. La liste reste sur le PC, avec les relevés.
+
 ## Le tableau de bord
 
 - **Aujourd'hui** : le temps recopié depuis ce matin, heure par heure, minute par minute.
@@ -83,7 +87,7 @@ enregistrés masqués (`[IBAN]`, `[CARTE]`, `[N° SÉCU]`), jamais en clair. Voi
 - **Vue d'ensemble** : les trajets qui coûtent le plus de temps, les outils en cause, ce qui revient
   à date fixe.
 - **Données** : rapport résumé ou complet (à imprimer en PDF), données brutes en CSV ou JSON.
-- **Paramètres** : pause, durée, niveau, logiciels et sites exclus, coût horaire, effacement.
+- **Paramètres** : pause, durée, niveau, noms à masquer, logiciels et sites exclus, coût horaire, effacement.
 
 <p align="center">
   <img src="docs/screenshots/jour-par-jour.png" width="420" alt="Jour par jour : une carte par jour, ce que ça coûte par an, le jour le plus lourd">
@@ -135,7 +139,7 @@ qu'il contient bien le tableau de bord et l'attache aux releases pour les tags `
 | Dossier | Contenu |
 |---|---|
 | `agent/workprint_agent/` | collecte : `collectors.py` (fenêtres, copies, réseau), `keyboard.py` (frappe et collages), `clicks.py` (boutons), `privacy.py` (protections fixes), `uia.py` et `win32.py` (accès à Windows), `main.py` (icône, base, tableau de bord) |
-| `server/workprint_server/` | `db.py` (base SQLite, niveaux), `mask.py` (IBAN, cartes, n° de sécu), `analytics.py` (passages et trajets), `labeling.py` (nom de l'outil, même dans le navigateur), `favicons.py` (logo des sites, lu dans le cache local du navigateur), `pages*.py` + `static/` (tableau de bord sans dépendance externe), `report.py`, `demo.py` (profils fictifs) |
+| `server/workprint_server/` | `db.py` (base SQLite, niveaux), `mask.py` (IBAN, cartes, n° de sécu), `names.py` (noms à masquer), `analytics.py` (passages et trajets), `labeling.py` (nom de l'outil, même dans le navigateur), `favicons.py` (logo des sites, lu dans le cache local du navigateur), `pages*.py` + `static/` (tableau de bord sans dépendance externe), `report.py`, `demo.py` (profils fictifs) |
 | `deploy/` | construction de l'exécutable, installation sur le PC |
 | `docs/` | `RGPD.md`, logo, captures du README (prises sur la démo) |
 | `tests/` | masquage, niveaux, protections, analyse, pages, accès au tableau de bord |
@@ -143,7 +147,9 @@ qu'il contient bien le tableau de bord et l'attache aux releases pour les tags `
 ## Limites connues
 
 - Windows 10 et 11 seulement.
-- Les captures d'écran du niveau Complet ne peuvent pas masquer un IBAN affiché à l'écran.
+- Les captures d'écran du niveau Complet ne peuvent pas masquer un IBAN ou un nom affiché à l'écran.
+- Les noms à masquer sont reconnus tels qu'ils sont dans la liste, dans les deux ordres : un nom absent, abrégé
+  ou mal orthographié reste en clair.
 - Le recopiage sans copier-coller (lire dans un logiciel, taper aussitôt dans un autre) est repéré
   par le rythme des gestes, pas par le contenu : une frappe courte juste après un changement de
   logiciel peut être comptée à tort, et un recopiage très lent peut être manqué.

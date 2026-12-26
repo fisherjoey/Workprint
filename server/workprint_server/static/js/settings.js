@@ -165,7 +165,7 @@
   });
   var er = document.querySelector('.wp-erase');
   er.addEventListener('click', function () {
-    dialog({ title: 'Tout effacer\u202f?', text: 'Les relevés, les réglages et les captures seront supprimés de cet ordinateur, et l’audit s’arrête. C’est définitif.', okLabel: 'Tout effacer', danger: true,
+    dialog({ title: 'Tout effacer\u202f?', text: 'Les relevés, les réglages, les captures et la liste des noms à masquer seront supprimés de cet ordinateur, et l’audit s’arrête. C’est définitif.', okLabel: 'Tout effacer', danger: true,
       ok: function () { post('/api/erase').then(function () { window.location.href = '/demarrage'; }, fail); } });
   });
 })();

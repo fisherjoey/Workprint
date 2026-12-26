@@ -597,6 +597,8 @@ def data_page(ctx: Ctx, thumbs: list[str]) -> str:
         "Les numéros de carte, remplacés par [CARTE]",
         "Les n° de sécurité sociale, remplacés par [N° SÉCU]",
     ]
+    if ctx.db.names():
+        never.append("Les noms de ta liste, remplacés par [CLIENT]")
     nv = (
         '<section class="zq-sc"><div class="zq-sh"><h2>Jamais enregistré</h2></div><ul class="zq-nv">%s</ul></section>'
         % "".join('<li class="zq-ni">%s<span>%s</span></li>' % (S.NV, n) for n in never)

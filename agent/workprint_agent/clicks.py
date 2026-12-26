@@ -83,7 +83,7 @@ def describe_element(element) -> tuple[str, str, str, int]:
     control = CONTROL_TYPES.get(type_id, "Autre")
     name = auto_id = ""
     if type_id in NAMED_TYPES and not element.CurrentIsPassword:
-        name = (element.CurrentName or "").strip()[:80]
+        name = (element.CurrentName or "").strip()[:1000]  # masqué puis coupé par la base
         aid = (element.CurrentAutomationId or "").strip()
         auto_id = aid if AUTOMATION_ID_RE.match(aid) else ""
     return control, name, auto_id, int(element.CurrentProcessId)

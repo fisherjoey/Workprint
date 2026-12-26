@@ -236,7 +236,7 @@ class ActivityCollector:
         self._clipboard(now, hwnd, raw_title, full_url, exe, level)
         self._icon(exe, path)
         detailed = level in ("detailed", "complete")
-        title = raw_title[:300] if detailed else ""
+        title = raw_title if detailed else ""  # masqué puis coupé par la base
         doc_ext = doc_extension(raw_title) if detailed else ""
         url = full_url if level == "complete" else ""
 

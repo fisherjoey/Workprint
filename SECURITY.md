@@ -15,7 +15,8 @@ mentionné dans les notes de version, avec votre nom si vous le souhaitez.
 ## Périmètre utile
 
 - Une protection fixe contournée : texte d'un champ de mot de passe, navigation privée, logiciel
-  exclu, IBAN ou carte enregistré en clair.
+  exclu, IBAN, carte ou nom de la liste enregistré en clair.
+- La liste des noms à masquer lisible sans la clé locale, exportée ou écrite dans le journal.
 - Une donnée écrite au-dessus du niveau choisi, ou non effacée en baissant le niveau.
 - Collecte avant le lancement de l'audit, pendant une pause ou après la fin.
 - Accès au tableau de bord sans la clé locale, depuis une autre machine ou un autre site
@@ -23,7 +24,7 @@ mentionné dans les notes de version, avec votre nom si vous le souhaitez.
 
 ## Bonnes pratiques
 
-- Ne partagez pas le contenu de `%LOCALAPPDATA%\Workprint` : il contient la base, les captures et
-  la clé locale (`cle-locale.txt`).
+- Ne partagez pas le contenu de `%LOCALAPPDATA%\Workprint` : il contient la base (avec la liste des noms à masquer), les
+  captures et la clé locale (`cle-locale.txt`).
 - Signez `Workprint.exe` avec un certificat de signature de code avant de le distribuer.
 - Effacez les données une fois l'audit terminé (Paramètres → Tout effacer maintenant).

@@ -122,3 +122,25 @@
 .wp-none{margin:6px 0 0;font-size:14px;color:#6B7080}
 .wp-pf .wp-excancel{background:none;border:0;padding:8px 4px;font:inherit;font-size:14px;color:#5F6470;cursor:pointer}
 .wp-pf .wp-excancel:hover{color:#121216}
+/* Noms à masquer (Démarrage et Paramètres) */
+.wp-names{grid-column:1/-1}
+.wp-names [hidden]{display:none}
+.wp-names b{font-weight:500;color:#121216}
+.wp-names .cp{padding:8px 14px;cursor:pointer}
+.wp-nh{display:flex;flex-wrap:wrap;align-items:center;gap:10px}
+.wp-ncount{margin-right:auto}
+.wp-nform{display:grid;grid-template-columns:1fr 1fr;gap:28px;margin-top:16px}
+.wp-ntext{display:block;width:100%;max-width:none;resize:vertical}
+.wp-nform .wp-pf{flex-wrap:wrap}
+.wp-nfile{position:relative}
+.wp-nfile:focus-within{outline:2px solid #0A68DC;outline-offset:2px}
+.wp-nhelp{display:grid;align-content:start;gap:12px;font-size:13.5px;color:#5F6470;line-height:1.5}
+.wp-nlist{margin-top:16px}
+.wp-nrow{display:flex;justify-content:space-between;gap:14px;padding:8px 12px;font-size:14.5px}
+.wp-nrow .wp-unex{color:#5F6470;font:inherit;font-size:13px}
+.wp-nmsg,.wp-nerr{margin:14px 0 0;font-size:14px;line-height:1.5}
+.wp-nerr{color:#B4232C}
+.wp-naside{display:block}
+.wp-naside .cp{margin-left:6px}
+.wp-start .wp-names{padding-top:18px;padding-bottom:18px}
+@media (max-width:900px){.wp-nform{grid-template-columns:minmax(0,1fr)}}

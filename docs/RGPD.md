@@ -51,8 +51,8 @@ minuscules ou collé à un mot. Dans une ligne de tableau, chaque cellule est ex
 d'expiration et le code qui suivent une carte sont masqués avec elle. Un n° de sécurité sociale
 saisi sans sa clé est aussi masqué.
 
-Limite : une **capture d'écran** (niveau Complet) montre la fenêtre telle qu'elle est ; un IBAN
-affiché n'y est pas masqué.
+Limite : une **capture d'écran** (niveau Complet) montre la fenêtre telle qu'elle est ; un IBAN ou un
+nom affiché n'y est pas masqué.
 
 **Icônes des sites.** Pour afficher l'icône d'un site déjà noté (Gmail, un portail…), le tableau de
 bord la lit dans le cache d'icônes que le navigateur garde sur le PC (Chrome, Edge, Brave, Vivaldi,
@@ -60,6 +60,36 @@ Firefox), en lecture seule. Il n'y lit que les sites que Workprint a déjà not�
 l'historique ni autre chose. Rien n'est téléchargé et l'icône n'est pas écrite dans la base : elle
 est gardée en mémoire tant que le tableau de bord tourne. Au niveau Essentiel, sans sites, et pour
 un site exclu, il n'y a pas d'icône.
+
+## Les noms à masquer
+
+Les titres de fenêtres et les noms de fichiers contiennent souvent des noms de clients ou de patients. On
+peut donner à Workprint une liste de noms à masquer, sur l'écran de démarrage ou dans Paramètres, en la
+collant ou en ouvrant un fichier texte ou CSV. Chaque nom est remplacé par `[CLIENT]` avant d'être écrit,
+à tous les niveaux : titres, texte copié et tapé, boutons cliqués, adresses. Dans un nom de site, la marque
+est `client-masque`.
+
+**Un nom qui n'est pas dans la liste n'est pas masqué.**
+
+- « Marie Dupont » masque aussi « Dupont, Marie », « DUPONT_Marie.pdf » et « marie.dupont@… », avec ou sans
+  accents ni majuscules. « Martin » ne touche pas à « Martinique ».
+- « Marie Dupont » ne masque pas « Dupont » tout seul : il faut l'ajouter à part.
+- Ne sont pas reconnus : un nom abrégé (« M. Dup. »), mal orthographié, collé à d'autres mots en minuscules
+  (`cabinetdupont.fr`), ou corrigé pendant la frappe à la souris, avec les flèches ou après une pause. Les
+  captures d'écran et le nom des logiciels ne sont pas masqués non plus.
+- Un nom de moins de trois lettres, un mot courant ou un nom présent dans plus d'un titre sur quatre (à partir de
+  40 titres notés) masquerait trop de choses : il est mis de côté et n'est masqué qu'après confirmation.
+- **Ce qui a déjà été noté est masqué aussi**, dès l'ajout du nom et pour de bon. Retirer un nom de la liste
+  ne le fait pas réapparaître.
+- Un site dont le titre ou l'adresse contient un nom masqué ne peut plus être exclu : il faut l'exclure avant
+  d'ajouter le nom.
+
+La liste est elle-même sensible. Elle est gardée avec les relevés, dans la base locale
+(`%LOCALAPPDATA%\Workprint\workprint.sqlite`). Cette base n'est pas chiffrée : un programme lancé avec le
+même compte Windows peut la lire, comme les relevés. La liste n'est ni exportée, ni écrite dans le journal, ni
+incluse dans une page ou un rapport. Le tableau de bord ne la montre que sur demande (« Voir la liste »), avec la
+clé locale. « Tout effacer maintenant » et « Effacer à la fin » la suppriment avec le reste ; un changement
+de niveau la garde. Le fichier d'origine n'est ni copié ni supprimé par Workprint.
 
 ## Durée et effacement
 
@@ -77,7 +107,7 @@ un site exclu, il n'y a pas d'icône.
   qui a été fait sur ce site avant l'exclusion ne peut pas être retrouvé.
 - « Effacer à la fin », activé par défaut, supprime tous les relevés 30 jours après la fin (au
   prochain lancement de Workprint si le PC était éteint ce jour-là).
-- « Tout effacer maintenant », dans Paramètres, supprime tout tout de suite. L'effacement est
+- « Tout effacer maintenant », dans Paramètres, supprime tout tout de suite, y compris la liste des noms à masquer. L'effacement est
   définitif : la base est réécrite et son journal vidé, les captures et le journal de Workprint
   supprimés, et ce que Workprint avait encore en mémoire est jeté. Les captures sont supprimées
   comme des fichiers ordinaires : un outil de récupération de disque pourrait encore les retrouver.
