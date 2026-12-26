@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from collections import Counter, defaultdict
+from collections.abc import Callable
 from datetime import date
 
 from . import events as E
@@ -11,8 +12,6 @@ from .labeling import Labeler
 from .pages import Ctx
 from .ui import NB, day_long, esc, ic, num, page, plural
 
-# l'agent écrit toutes les 5 s : ce qui a fini à l'instant n'est peut-être pas encore dans la base, donc pas montré ici
-LATE_S = 10
 KINDS = {
     "focus": "Fenêtres au premier plan",
     "copy": "Copies",
@@ -41,10 +40,10 @@ NEVER = [
 ]
 
 
-def _box(name: str, value: str, on: bool, label: str, note: str, icon: str = "") -> str:
+def _box(kind: str, value: str, on: bool, label: str, note: str, icon: str = "") -> str:
     return (
-        '<label class="wp-pi%s"><input type="checkbox" name="%s" value="%s"%s>%s<span>%s</span><small>%s</small></label>'
-        % ("" if icon else " wp-evd", name, esc(value), " checked" if on else "", icon, esc(label), esc(note))
+        '<label class="wp-pi%s"><input type="checkbox" data-pick="%s" value="%s"%s>%s<span>%s</span><small>%s</small></label>'
+        % ("" if icon else " wp-evd", kind, esc(value), " checked" if on else "", icon, esc(label), esc(note))
     )
 
 
@@ -59,9 +58,10 @@ def _texts(title: str, found: Counter) -> str:
     )
 
 
-def events_page(ctx: Ctx, picked: E.Choice | None) -> str:
-    """`picked` : ce qui est coché, ou None à la première visite (tout l'est)."""
-    until = ctx.now.timestamp() - LATE_S
+def events_page(ctx: Ctx, picked: E.Choice | None, remember: Callable[[E.Choice], str], lost: bool = False) -> str:
+    """`picked` : ce qui est coché, ou None à la première visite (tout l'est). `remember` garde ce que la page
+    montre et rend son code ; `lost` : le choix demandé n'est plus gardé."""
+    until, last, rules = ctx.now.timestamp(), E.last_rows(ctx.db), E.rules(ctx.audit)
     days: Counter[date] = Counter()
     apps: Counter[str] = Counter()
     kinds: Counter[str] = Counter()
@@ -72,7 +72,7 @@ def events_page(ctx: Ctx, picked: E.Choice | None) -> str:
     described: dict[str, dict[str, None]] = defaultdict(dict)  # noms écrits dans le fichier, une fois chacun
     french = {v: k for k, v in E.CONTROLS.items()}
     lo, hi = ctx.audit.record_window() or (0, 0)
-    for key, t, ev in E.scan(ctx.db, ctx.audit, lo, hi, until):
+    for key, t, ev in E.scan(ctx.db, ctx.audit, lo, min(hi, until), last):
         day = date.fromtimestamp(t)
         days[day] += 1
         if key:
@@ -98,7 +98,8 @@ def events_page(ctx: Ctx, picked: E.Choice | None) -> str:
             if "app_name" in ev:
                 described[ev["app"]][ev["app_name"]] = None
     texts["Logiciels"] = Counter({" · ".join((app, *described[app])): n for app, n in programs.items()})
-    choice = E.Choice(until, frozenset(picked.days if picked else days), picked.apps if picked else frozenset(apps))
+    shown = frozenset(days), frozenset(apps)
+    choice = E.Choice(until, last, rules, *shown, *((picked.days, picked.apps) if picked else shown))
     total = sum(kinds.values())
 
     lab = Labeler(ctx.db.labels())
@@ -112,15 +113,21 @@ def events_page(ctx: Ctx, picked: E.Choice | None) -> str:
         for name in (lab.app(k, names.get(k, ""))[0],)
     )
     off = "" if total else " disabled"
-    empty = "Coche au moins un jour." if days else "Aucun relevé pour l’instant."
+    notes = [
+        "Ton choix n’est plus en mémoire%s: tout est coché de nouveau." % NB if lost else "",
+        "Le niveau ou les exclusions ont changé. Relis la page avant d’enregistrer."
+        if picked and picked.rules != rules
+        else "",
+        "" if total else "Coche au moins un jour." if days else "Aucun relevé pour l’instant.",
+    ]
     form = (
-        '<form action="/evenements" method="get"><input type="hidden" name="vu" value="%.3f">'
-        '<section class="sl"><div><h2>Jours <small>%s</small></h2><div class="wp-picks" role="group" aria-label="Jours à garder">%s</div></div>'
+        '<div class="wp-ev" data-c="%s"><section class="sl"><div><h2>Jours <small>%s</small></h2><div class="wp-picks" role="group" aria-label="Jours à garder">%s</div></div>'
         '<div><h2>Logiciels <small>%s</small></h2><div class="wp-picks" role="group" aria-label="Logiciels à garder">%s</div></div></section>'
-        '<div class="ca"><button class="bt">Mettre à jour l’aperçu</button>'
-        '<button class="bt" name="voir" value="1" formtarget="_blank" formaction="/export-evenements.json"%s>Voir le fichier entier</button>'
-        '<button class="bt p" formaction="/export-evenements.json"%s>Enregistrer le fichier</button></div></form>'
-    ) % (until, num(len(days)), day_boxes, num(len(apps)), app_boxes, off, off)
+        '<div class="ca"><button type="button" class="bt" data-go="/evenements?c=">Mettre à jour l’aperçu</button>'
+        '<button type="button" class="bt" data-tab data-go="/export-evenements.json?voir=1&amp;c="%s>Voir le fichier entier</button>'
+        '<button type="button" class="bt p" data-go="/export-evenements.json?c="%s>Enregistrer le fichier</button></div>'
+        '<p class="wp-evp wp-everr" role="alert" hidden>Workprint ne répond pas. Vérifie que son icône est toujours près de l’horloge.</p></div>'
+    ) % (remember(choice), num(len(days)), day_boxes, num(len(apps)), app_boxes, off, off)
     body = (
         '<div class="cc"><h1 class="ld"><mark>%s</mark> %s.</h1><p class="wp-evp">Ce fichier est fait pour un outil d’analyse%s: '
         "tes relevés un par un, avec l’heure exacte. Décoche ce que tu veux en retirer. Workprint l’enregistre sur cet "
@@ -130,7 +137,7 @@ def events_page(ctx: Ctx, picked: E.Choice | None) -> str:
         "dans ce fichier" if total else "à enregistrer",
         NB,
         NB,
-        "" if total else '<p class="wp-evp" role="status">%s</p>' % empty,
+        "".join('<p class="wp-evp" role="status">%s</p>' % note for note in notes if note),
     )
     body += form if days else ""
     if total:
@@ -168,4 +175,4 @@ def events_page(ctx: Ctx, picked: E.Choice | None) -> str:
             esc("\n".join(first)),
             "".join('<li class="zq-ni">%s<span>%s</span></li>' % (S.NV, n) for n in NEVER),
         )
-    return page("Événements bruts", "data", "data", body, banner=ctx.banner(), footer=ctx.footer())
+    return page("Événements bruts", "data", "data", body, script="events", banner=ctx.banner(), footer=ctx.footer())

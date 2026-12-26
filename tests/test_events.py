@@ -28,6 +28,7 @@ SCHEMA = json.loads((ROOT / "docs" / "recording-v1.schema.json").read_text(encod
 D1, D2, D3 = date(2026, 6, 1), date(2026, 6, 2), date(2026, 6, 3)
 NOW = datetime(2026, 6, 3, 18)
 FILE = "/export-evenements.json"
+SAME = {"Origin": "http://127.0.0.1:8765", "Sec-Fetch-Site": "same-origin"}
 
 
 def ts(d: date, h: int, m: int = 0, s: float = 0) -> float:
@@ -152,15 +153,28 @@ def login(db: Database, now=NOW) -> TestClient:
     return c
 
 
-def form(html: str) -> list[tuple[str, str]]:
-    """Ce que le navigateur enverrait : les champs cachés et les cases cochées."""
-    found = re.findall(r'<input type="(hidden|checkbox)" name="([^"]+)" value="([^"]*)"( checked)?>', html)
-    return [(name, unescape(value)) for kind, name, value, on in found if kind == "hidden" or on]
+def ticked(page: str, without=()) -> dict:
+    """Ce que la page envoie : son code et les cases cochées, moins `without`."""
+    found = re.findall(r'<input type="checkbox" data-pick="([^"]+)" value="([^"]*)" checked>', page)
+    boxes = [(kind, unescape(value)) for kind, value in found if unescape(value) not in without]
+    return {
+        "c": re.search(r'data-c="([^"]+)"', page)[1],
+        "jours": [v for k, v in boxes if k == "jour"],
+        "logiciels": [v for k, v in boxes if k == "logiciel"],
+    }
+
+
+def choose(c: TestClient, page: str, without=()) -> str:
+    """Envoie les cases cochées, comme events.js, et rend ce qui suit l'adresse de la page ou du fichier."""
+    choice = ticked(page, without)
+    r = c.post("/api/evenements", headers=SAME, json=choice)
+    assert r.status_code == 200, r.text
+    return "?c=" + choice["c"]
 
 
 def save(c: TestClient, without=()) -> dict:
     """Ouvre la page, décoche `without`, enregistre le fichier et le vérifie."""
-    r = c.get(FILE, params=[x for x in form(c.get("/evenements").text) if x[1] not in without])
+    r = c.get(FILE + choose(c, c.get("/evenements").text, without))
     assert r.status_code == 200, r.text[:500]
     assert r.headers["content-disposition"] == 'attachment; filename="workprint-2026-06.recording.json"'
     data = r.json()
@@ -170,6 +184,12 @@ def save(c: TestClient, without=()) -> dict:
     assert [ev["id"] for ev in data["events"]] == ["e%d" % (i + 1) for i in range(len(starts))]
     assert all(data["start"] <= ev["start"] <= ev.get("end", ev["start"]) <= data["end"] for ev in data["events"])
     return data
+
+
+def all_ticked(db: Database, audit: Audit, days, apps) -> E.Choice:
+    """Le choix d'une page où tout est coché, pour écrire le fichier sans passer par elle."""
+    shown = frozenset(days), frozenset(apps)
+    return E.Choice(audit.now.timestamp(), E.last_rows(db), E.rules(audit), *shown, *shown)
 
 
 def of_type(data: dict, kind: str) -> list[dict]:
@@ -217,16 +237,13 @@ def test_every_demo_profile_gives_a_valid_file(tmp_path, profil):
     db = Database(tmp_path / "w.sqlite")
     p = seed(db, profil=profil)
     c = login(db, now=datetime(2026, 12, 20, 10))  # le moment figé du profil l'emporte
-    page = c.get("/evenements").text
-    data = c.get(FILE, params=form(page)).json()
+    data = c.get(FILE + choose(c, c.get("/evenements").text)).json()
     assert refused({**data, "events": data["events"][:300]}, SCHEMA) == ""
     assert data["level"] == p.level and data["events"]
-    # tous les relevés, sauf ceux des 10 dernières secondes, que la page n'a peut-être pas montrés
-    done = (min(p.now, datetime(2026, 12, 20, 10)) - timedelta(seconds=10)).timestamp()
+    done = min(p.now, datetime(2026, 12, 20, 10)).timestamp()
     noted = 0
-    for table in ("focus.t1", "idle.t1", "sessions.ts", "copies.ts", "pastes.ts", "typing.t1", "clicks.ts", "net.t1"):
-        name, end = table.split(".")
-        noted += db.query(f"SELECT COUNT(*) AS n FROM {name} WHERE {end} <= ?", (done,))[0]["n"]
+    for table, start, end, _ in E.TABLES.values():
+        noted += db.query(f"SELECT COUNT(*) FROM {table} WHERE {start} <= {end} AND {end} <= ?", (done,))[0][0]
     assert len(data["events"]) == noted
 
 
@@ -277,19 +294,23 @@ def test_the_page_shows_every_text_the_file_holds(tmp_path):
 
 
 def test_a_day_or_a_program_can_be_left_out(tmp_path):
-    c = login(audit_db(tmp_path))
+    db = audit_db(tmp_path)
+    c = login(db)
     data = save(c, without=("2026-06-01", "outlook.exe"))
     assert data["start"] == ts(D2, 0)
     assert min(ev["start"] for ev in data["events"]) >= ts(D2, 0)
     assert not [ev for ev in data["events"] if ev.get("app") == "outlook.exe"]
     assert "Outlook" not in json.dumps(data)
     assert data["excluded"] == {"apps": 1, "sites": 0}  # combien, jamais lesquels
+    # un logiciel qui n'a rien dans le fichier n'est pas montré : ce n'est pas la personne qui l'a retiré
+    db.record([{"type": "net", "start": ts(D3, 9), "end": ts(D3, 9, 1), "app": "spoolsv.exe",
+                "host": "imprimante", "lan": True}])  # fmt: skip
+    assert "spoolsv" not in c.get("/evenements").text and save(c)["excluded"] == {"apps": 0, "sites": 0}
     # un jour retiré au milieu : rien de ce jour-là
     data = save(c, without=("2026-06-02",))
     assert {datetime.fromtimestamp(ev["start"]).date() for ev in data["events"]} == {D1, D3}
     # l'aperçu suit le choix, et garde les cases décochées pour pouvoir les recocher
-    q = [x for x in form(c.get("/evenements").text) if x[1] != "outlook.exe"]
-    page = c.get("/evenements", params=q).text
+    page = c.get("/evenements" + choose(c, c.get("/evenements").text, without=("outlook.exe",))).text
     assert "Relance du" not in page and 'value="outlook.exe">' in page and 'value="excel.exe" checked>' in page
     assert "<h2>Jours <small>3</small></h2>" in page  # la liste défile : son nombre reste visible
 
@@ -298,57 +319,121 @@ def test_a_left_out_day_says_nothing_through_its_neighbours(tmp_path):
     db = audit_db(tmp_path, days=())
     db.record([{"type": "focus", "start": ts(D1, 23, 50), "end": ts(D2, 0, 40), "app": "excel.exe"},
                {"type": "typing", "start": ts(D2, 10), "end": ts(D2, 10, 1), "app": "excel.exe", "keys": 5}])  # fmt: skip
-    c = login(db)
+    c = login(db, now=datetime(2026, 6, 2, 18))
     assert of_type(save(c), "focus")[0]["end"] == ts(D2, 0, 40)
     data = save(c, without=("2026-06-02",))  # on ne doit pas voir qu'il a travaillé après minuit
     assert data["end"] == ts(D2, 0) and data["events"][0]["end"] == ts(D2, 0) and len(data["events"]) == 1
 
 
+def test_a_day_without_events_was_not_left_out(tmp_path):
+    db = audit_db(tmp_path, days=())
+    friday, monday = date(2026, 6, 5), date(2026, 6, 8)
+    db.record([{"type": "focus", "start": ts(friday, 17), "end": ts(friday, 17, 5), "app": "excel.exe"},
+               {"type": "idle", "start": ts(friday, 17, 5), "end": ts(monday, 8)},  # PC en veille tout le week-end
+               {"type": "focus", "start": ts(monday, 8), "end": ts(monday, 9), "app": "excel.exe"}])  # fmt: skip
+    c = login(db, now=datetime(2026, 6, 8, 18))
+    assert of_type(save(c), "idle")[0]["end"] == ts(monday, 8)
+    assert of_type(save(c, without=("2026-06-08",)), "idle")[0]["end"] == ts(monday, 0)
+
+
 def test_what_is_noted_after_the_page_was_opened_stays_out(tmp_path):
     db = audit_db(tmp_path)
-    q = form(login(db).get("/evenements").text)
-    late = ts(D3, 18, 1)
+    c = login(db)
+    page = c.get("/evenements").text
+    late, old = ts(D3, 18, 1), ts(D3, 17)
     db.record([{"type": "focus", "start": late, "end": late + 60, "app": "excel.exe", "title": "Pas encore vu"},
-               {"type": "focus", "start": late + 60, "end": late + 90, "app": "nouveau.exe", "title": "Non plus"}])  # fmt: skip
-    r = login(db, now=NOW + timedelta(minutes=10)).get(FILE, params=q)
-    assert r.status_code == 200 and "vu" not in r.text and "plus" not in r.text and "nouveau" not in r.text
-    assert r.json()["excluded"]["apps"] == 0
+               {"type": "focus", "start": late + 60, "end": late + 90, "app": "nouveau.exe", "title": "Non plus"},
+               # finis avant l'ouverture de la page, mais écrits après : l'agent garde une fenêtre fermée jusqu'à
+               # la prochaine action, et n'écrit les connexions qu'une fois par minute
+               {"type": "focus", "start": old, "end": old + 60, "app": "excel.exe", "title": "Écrit en retard"},
+               {"type": "net", "start": old, "end": old + 60, "app": "chrome.exe", "host": "retard.example"}])  # fmt: skip
+    r = c.get(FILE + choose(c, page))
+    assert r.status_code == 200 and not re.search("vu|plus|nouveau|retard", r.text)
+    assert len(r.json()["events"]) == 33 and r.json()["excluded"]["apps"] == 0
+
+
+@pytest.mark.parametrize(
+    "change",
+    [
+        [("level", {"level": "complete"})],
+        [("level", {"level": "essential"})],
+        [("unexclude", {"key": "portail"})],
+        # remis comme avant, mais des relevés ont été effacés : d'autres peuvent avoir pris leur numéro
+        [("exclude", {"key": "excel.exe"}), ("unexclude", {"key": "excel.exe"})],
+    ],
+)
+def test_the_page_is_shown_again_when_a_setting_changed_since(tmp_path, change):
+    db = audit_db(tmp_path, "complete")
+    db.set_settings(level="detailed", excluded=[{"key": "portail"}])
+    c = login(db)
+    q = choose(c, c.get("/evenements").text, without=("outlook.exe",))
+    for action, values in change:
+        assert c.post("/api/" + action, headers=SAME, json=values).status_code == 200
+    r = c.get(FILE + q, follow_redirects=False)
+    assert r.status_code == 303 and r.headers["location"] == "/evenements" + q
+    page = c.get("/evenements" + q).text
+    assert "Le niveau ou les exclusions ont changé" in page and 'value="outlook.exe">' in page  # le choix est gardé
+    q = choose(c, page)
+    assert "ont changé" not in c.get("/evenements" + q).text
+    assert "outlook.exe" not in c.get(FILE + q, follow_redirects=False).text
+
+
+def test_the_choice_never_goes_into_an_address(tmp_path):
+    """Le navigateur garde les adresses dans son historique, que « Tout effacer » ne vide pas."""
+    c = login(audit_db(tmp_path))
+    page = c.get("/evenements").text
+    assert "<form" not in page and not re.search(r"<(input|button)[^>]* name=", page)  # rien à envoyer sans events.js
+    q = choose(c, page, without=("outlook.exe",))
+    assert re.fullmatch(r"\?c=[\w-]{20,}", q)
+    for path in ("/evenements" + q, FILE + q, FILE + q + "&voir=1"):
+        r = c.get(path, follow_redirects=False)
+        assert r.status_code == 200 and "Relance du" not in r.text, path
+    assert choose(c, c.get("/evenements" + q).text) != q  # chaque page a son code
+    assert c.post("/api/erase", headers=SAME, json={}).status_code == 200
+    assert c.post("/api/evenements", headers=SAME, json=ticked(page)).status_code == 409  # oublié avec le reste
 
 
 def test_the_file_is_only_saved_from_the_page(tmp_path):
     c = login(audit_db(tmp_path))
-    r = c.get(FILE, follow_redirects=False)  # sans choix : la page d'abord
-    assert r.status_code == 303 and r.headers["location"] == "/evenements"
-    vu = form(c.get("/evenements").text)[0]
-    assert vu[0] == "vu"
+    for q in ("", "?c=inconnu"):  # sans choix : la page d'abord
+        r = c.get(FILE + q, follow_redirects=False)
+        assert r.status_code == 303 and r.headers["location"] == "/evenements" + q
+    r = c.get(FILE + "?c=inconnu")
+    assert "Ton choix n’est plus en mémoire" in r.text and "<mark>33 événements</mark>" in r.text
     # aucun jour coché : rien à enregistrer, et la page le dit
-    r = c.get(FILE, params=[vu, ("logiciel", "excel.exe")])
-    assert r.url.path == "/evenements" and "Coche au moins un jour" in r.text and FILE + '" disabled' in r.text
-    r = c.get(FILE, params=[vu, ("jour", "0001-01-01"), ("jour", "9999-12-31")])
-    assert r.status_code == 200 and "Coche au moins un jour" in r.text
-    # une valeur illisible est refusée : ce qu'on voulait retirer ne doit jamais rester par erreur
-    for bad in ([vu, ("jour", "hier")], [("vu", "nan"), ("jour", "2026-06-01")], [("vu", "x")]):
-        assert c.get(FILE, params=bad).status_code == 400, bad
-        assert c.get("/evenements", params=bad).status_code == 400, bad
+    page = c.get("/evenements").text
+    for days in ([], ["0001-01-01", "hier", None]):
+        choice = {**ticked(page), "jours": days}
+        assert c.post("/api/evenements", headers=SAME, json=choice).status_code == 200
+        r = c.get(FILE + "?c=" + choice["c"])
+        assert r.url.path == "/evenements" and "Coche au moins un jour" in r.text
+        assert re.search(r'data-go="%s\?c=" disabled' % re.escape(FILE), r.text)
+    # un choix illisible est refusé : ce qu'on voulait retirer ne doit jamais rester par erreur
+    for bad in ({"jours": "2026-06-01"}, {"logiciels": None}):
+        assert c.post("/api/evenements", headers=SAME, json={**ticked(page), **bad}).status_code == 400, bad
 
 
 def test_the_whole_file_can_be_read_before_it_is_saved(tmp_path):
     c = login(audit_db(tmp_path))
-    q = form(c.get("/evenements").text)
-    r = c.get(FILE, params=[*q, ("voir", "1")])
+    q = choose(c, c.get("/evenements").text)
+    r = c.get(FILE + q + "&voir=1")
     assert r.headers["content-type"].startswith("text/plain") and "content-disposition" not in r.headers
-    assert json.loads(r.text)["events"] == c.get(FILE, params=q).json()["events"]
+    assert json.loads(r.text)["events"] == c.get(FILE + q).json()["events"]
 
 
 def test_events_need_the_local_key_and_a_started_audit(tmp_path):
     db = audit_db(tmp_path)
-    c = TestClient(create_app(db, KEY, now=NOW), base_url="http://127.0.0.1:8765")
-    for path in ("/evenements", FILE, FILE + "?vu=1780500000&jour=2026-06-01"):
-        assert c.get(path, follow_redirects=False).status_code == 401
+    c = login(db)
+    page = c.get("/evenements").text
+    q = choose(c, page)
     db.set_settings(status="setup")
-    for path in ("/evenements", FILE + "?vu=1780500000&jour=2026-06-01"):
-        r = login(db).get(path, follow_redirects=False)
+    for path in ("/evenements", "/evenements" + q, FILE + q):
+        r = c.get(path, follow_redirects=False)
         assert r.status_code == 303 and r.headers["location"] == "/demarrage"
+    c.cookies.clear()
+    for path in ("/evenements", FILE, FILE + q):
+        assert c.get(path, follow_redirects=False).status_code == 401
+    assert c.post("/api/evenements", headers=SAME, json=ticked(page)).status_code == 401
 
 
 def test_what_was_excluded_without_erasing_stays_out(tmp_path):
@@ -362,6 +447,37 @@ def test_what_was_excluded_without_erasing_stays_out(tmp_path):
     assert {ev["app"] for ev in data["events"] if "app" in ev} == {"excel.exe", "chrome.exe"}
     assert [ev["start"] for ev in data["events"] if ev.get("app") == "chrome.exe"] == [ts(D3, 11)]
     assert data["excluded"] == {"apps": 1, "sites": 1}
+
+
+def test_an_exclusion_hides_as_much_as_erasing_would(tmp_path):
+    """Même sans effacer : les fenêtres reconnues par la connexion, et ce qui a commencé juste avant le site."""
+    rnd = random.Random(1)
+    db = audit_db(tmp_path, "complete", days=())
+    rows = []
+    for _ in range(600):
+        t = ts(rnd.choice((D1, D2, D3)), 8) + rnd.randrange(6000)
+        app, end = rnd.choice(("chrome.exe", "msedge.exe")), t + rnd.randrange(1, 40)
+        rows.append(rnd.choice((
+            {"type": "focus", "start": t, "end": end, "app": app, "title": rnd.choice(("Banque", "Courrier", "Agenda"))},
+            {"type": "net", "start": t, "end": end, "app": app, "host": rnd.choice(("ma.banque.example", "a.example"))},
+            {"type": "typing", "start": t, "end": end, "app": app, "keys": 9},
+            {"type": "click", "ts": t, "app": app, "control": "Bouton", "name": "Valider"},
+            {"type": "copy", "ts": t, "app": app},
+            {"type": "paste", "ts": t, "app": app},
+        )))  # fmt: skip
+    db.record(rows)
+    db.set_settings(excluded=[{"key": "banque"}])
+
+    def files():
+        for level in ("essential", "detailed", "complete"):
+            db.set_settings(level=level)
+            audit = Audit.load(db.settings(), NOW)
+            data = b"".join(E.recording(db, audit, all_ticked(db, audit, (D1, D2, D3), ("chrome.exe", "msedge.exe"))))
+            yield [{k: v for k, v in ev.items() if k != "id"} for ev in json.loads(data)["events"]]
+
+    kept = list(files())
+    db.forget_app("banque")
+    assert kept == list(files()) and all(100 < len(events) < 600 for events in kept)
 
 
 def test_an_excluded_site_left_open_past_midnight_stays_out(tmp_path):
@@ -445,6 +561,13 @@ def test_every_control_type_of_the_agent_has_a_stable_name():
         ("Bouton", "Écrire à alex@exemple.fr", "divalto.exe", None),
         ("Bouton", "Payer [CARTE]", "divalto.exe", None),
         ("Bouton", "Appeler 04 03 55 50 123", "divalto.exe", None),
+        ("Bouton", "Valider [F10]", "divalto.exe", "Valider [F10]"),  # un raccourci, pas un texte masqué
+        (
+            "Bouton",
+            "Envoyer la déclaration et ses annexes par courriel à alexandre.martin@exemple.fr"[:80],
+            "a.exe",
+            None,
+        ),
     ],
 )
 def test_names_that_look_like_content_are_left_out(kind, name, app, kept):
@@ -461,6 +584,9 @@ def test_names_that_look_like_content_are_left_out(kind, name, app, kept):
         ("Dossier 123 456 789", "Dossier [NUMÉRO]"),
         ("Microsoft\u200b Edge\n", "Microsoft Edge"),
         (" \u200b ", ""),
+        # coupé en entrant dans la base : le début d'une adresse ou d'un numéro ne se reconnaît plus
+        (("Réponse " * 40)[:280] + "alexandre.martin@exe", ("Réponse " * 35).strip()),
+        (("Réponse " * 40)[:288] + "04 03 55 50 ", ("Réponse " * 36).strip()),
     ],
 )
 def test_titles_are_cleaned(text, cleaned):
@@ -480,6 +606,10 @@ def test_titles_are_cleaned(text, cleaned):
         ("https://a.example/r/deadbeef-cafe-babe-face-feedfacecafe", "https://a.example/r/[CODE]"),
         ("https://a.example/Fiche%20de%20Alex", "https://a.example/[CODE]"),
         ("http://192.168.1.20/app", "http://192.168.1.20/app"),
+        ("https://a.example./clients/12", "https://a.example/clients/12"),
+        ("http://[2001:db8::1]:8080/x", "http://[2001:db8::1]:8080/x"),
+        ("http://[fe80::1%12]/x", ""),
+        ("https://a.example/" + "b/" * 237 + "12345678", "https://a.example/" + "b/" * 236 + "b"),  # coupée à 500
         ("http://pc-de-alex/x", ""),
         ("http://pc-de-alex.local/x", ""),
         ("file:///C:/x.html", ""),
@@ -495,12 +625,18 @@ def test_cleaned_text_is_always_accepted_by_the_format():
     rnd = random.Random(1)
     parts = ["a", "Z", "9", "12", "@", ".", "/", "\\", "C:\\", "/home/", " ", "-", "%40", "%2D", "%", "é", "\u200b",
              "\n", "\ud83d", "[", "]", "deadbeef", "https://", "x.fr", ";", ":", "°", "_"]  # fmt: skip
+    hosts = ["a.example", "a.example.", "A.example..", ".", "a", "12", ":", "80", "[", "]", "::1", "fe80::1%12", "%", "@",
+             "10.0.0.1", ".lan", "é", "-", "_"]  # fmt: skip
     rules = SCHEMA["$defs"]
     for _ in range(4000):
         text = "".join(rnd.choices(parts, k=rnd.randint(1, 30)))
         title, url = E.clean(text, 300), E.clean_url("https://a.example/" + text)
         assert not title or not refused(title, rules["clean"]), ascii(text)
         assert not url or not refused(url, rules["url"]), ascii(text)
+        host = "".join(rnd.choices(hosts, k=rnd.randint(1, 4)))
+        url, host = E.clean_url(f"https://{host}/a"), E.clean_host(host)
+        assert not url or not refused(url, rules["url"]), ascii(url)
+        assert not host or not refused(host, rules["host"]), ascii(host)
         assert not refused(E.program(text), rules["app"]), ascii(text)
         assert not refused(E.control("Bouton", text, text, text, "a.exe"), rules["control"]), ascii(text)
 
@@ -523,6 +659,7 @@ def test_odd_rows_never_spoil_the_file(tmp_path):
         c.execute(typed, (t, t - 5, "excel.exe", 5, 1))  # horloge du PC reculée
         c.execute("INSERT INTO idle VALUES (?,?,0)", (t, t - 5))
         c.execute(typed, (t + 1, t + 2, "inconnu", 0, 3))
+        c.execute(typed, (NOW.timestamp() - 5, NOW.timestamp() + 60, "excel.exe", 3, 0))  # finit après la page
         c.execute(
             "INSERT INTO focus VALUES (?,?,1,'','Écrire à alex@exemple.fr','','123','http://pc-de-alex/')", (t, t + 1)
         )
@@ -530,14 +667,21 @@ def test_odd_rows_never_spoil_the_file(tmp_path):
             "INSERT INTO net VALUES (?,?,'excel.exe',?,443,1,?)",
             [(t, t + 1, "pc-de-alex", 1), (t, t + 1, "imprimante.exemple.fr", 1), (t, t + 1, "192.168.1.20", 1)],
         )
+    # un ordinateur du bureau peut avoir un nom complet : seule la connexion le dit
+    db.record([{"type": "focus", "start": t - 60, "end": t - 30, "app": "chrome.exe", "title": "Partage",
+                "url": "http://poste-alex.exemple.fr/partage"},
+               {"type": "net", "start": t - 50, "end": t - 40, "app": "chrome.exe", "host": "poste-alex.exemple.fr",
+                "lan": True}])  # fmt: skip
     data = save(login(db))
-    assert "alex" not in json.dumps(data)
+    assert "alex" not in json.dumps(data) and "Partage" in json.dumps(data)
     late = [ev for ev in data["events"] if ev["start"] >= t]
     assert [{k: v for k, v in ev.items() if k not in ("id", "start", "end")} for ev in late] == [
         {"type": "focus", "app": "unknown", "app_name": "Écrire à [E-MAIL]"},
         {"type": "site", "app": "excel.exe", "host": "192.168.1.20", "source": "connection"},
         {"type": "typing", "app": "unknown"},
+        {"type": "typing", "app": "excel.exe", "keys": 3, "deletes": 0},
     ]
+    assert late[-1]["end"] == NOW.timestamp() == data["end"]
 
 
 # -- fuseau horaire ----------------------------------------------------------------------------------------------------
@@ -599,7 +743,7 @@ def test_six_months_are_written_quickly_without_filling_the_memory(tmp_path):
     n = sum(map(len, rows.values()))
     assert n >= 200_000
     audit = Audit.load(db.settings(), datetime.combine(days[-1] + timedelta(1), datetime.min.time()))
-    choice = E.Choice(audit.now.timestamp(), frozenset(days), frozenset(("outlook.exe", "excel.exe", "chrome.exe")))
+    choice = all_ticked(db, audit, days, ("outlook.exe", "excel.exe", "chrome.exe"))
     t0 = time.perf_counter()
     assert sum(chunk.count(b"\n{") for chunk in E.recording(db, audit, choice)) == n
     assert time.perf_counter() - t0 < 15  # environ 2 s sur un PC de bureau
@@ -613,15 +757,19 @@ def test_six_months_are_written_quickly_without_filling_the_memory(tmp_path):
         part.close()
 
 
-def test_everything_can_be_erased_while_a_download_is_paused(tmp_path):
+@pytest.mark.parametrize("change", ["erase", "level", "exclude"])
+def test_a_download_stops_when_the_person_changes_their_mind(tmp_path, change):
     db = audit_db(tmp_path, days=())
     db.record([{"type": "focus", "start": ts(d, 8) + 60 * i, "end": ts(d, 8) + 60 * i + 50, "app": "excel.exe",
-                "title": "Fiche confidentielle"} for d in (D1, D2, D3) for i in range(400)])  # fmt: skip
+                "title": "Fiche confidentielle"} for d in (D1, D2, D3) for i in range(700)])  # fmt: skip
     audit = Audit.load(db.settings(), NOW)
-    part = E.recording(db, audit, E.Choice(NOW.timestamp(), frozenset((D1, D2, D3)), frozenset(("excel.exe",))))
-    start = next(part)
-    db.erase_all()  # le navigateur n'a pas encore demandé la suite
-    left = b"".join(f.read_bytes() for f in tmp_path.glob("w.sqlite*"))
-    assert b"confidentielle" not in left
-    data = json.loads(start + b"".join(part))
-    assert refused(data, SCHEMA) == "" and 0 < len(data["events"]) < 1200  # ce qui est effacé ne sort plus
+    part = E.recording(db, audit, all_ticked(db, audit, (D1, D2, D3), ("excel.exe",)))
+    assert b"confidentielle" in next(part)  # le navigateur n'a pas encore demandé la suite
+    if change == "erase":
+        db.erase_all()
+        left = b"".join(f.read_bytes() for f in tmp_path.glob("w.sqlite*"))
+        assert b"confidentielle" not in left
+    else:
+        db.set_settings(**{"level": {"level": "essential"}, "exclude": {"excluded": [{"key": "excel.exe"}]}}[change])
+    end = b"".join(part).decode("utf-8")  # rien de plus ne sort, et le fichier ne peut pas passer pour entier
+    assert end.strip().startswith("Fichier incomplet") and "confidentielle" not in end

@@ -18,9 +18,9 @@ import json
 import math
 import secrets
 import time
-from datetime import date, datetime
+from datetime import datetime
 from pathlib import Path
-from urllib.parse import urlsplit
+from urllib.parse import quote, urlsplit
 
 from fastapi import FastAPI, HTTPException, Request
 from fastapi.responses import HTMLResponse, JSONResponse, RedirectResponse, Response, StreamingResponse
@@ -52,6 +52,7 @@ STATIC = Path(__file__).parent / "static"
 TICKET_TTL_S = 60
 SESSION_TTL_S = 12 * 3600
 MAX_SESSIONS = 50
+MAX_CHOICES = 50
 MAX_COST = 500
 CSP = (
     "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; "
@@ -178,6 +179,7 @@ def create_app(
     icon_cache: dict[str, bytes | None] = {}  # icônes de sites, en mémoire seulement
     sessions: dict[str, float] = {}  # session -> fin de validité (horloge monotone)
     tickets: dict[str, float] = {}
+    choices: dict[str, events.Choice] = {}  # code au hasard -> choix fait sur une page des événements bruts
     with_kind = on_change is not None and _accepts_kind(on_change)
 
     def ticket() -> str:
@@ -221,6 +223,11 @@ def create_app(
 
     def changed(kind: str) -> None:
         icon_cache.clear()  # niveau, exclusion, effacement : on relira ce qui reste permis
+        if kind == "erase":
+            choices.clear()
+        elif kind != "settings":
+            for code, choice in list(choices.items()):
+                choices[code] = choice._replace(rules=None)
         if on_change is None:
             return
         if with_kind:
@@ -403,32 +410,43 @@ def create_app(
     def export_json():
         return export("json", "application/json", lambda c: to_json(export_rows(c)))
 
-    def picked(request: Request) -> events.Choice | None:
-        """Ce qui est coché sur la page des événements ; None si on n'en vient pas."""
-        q = request.query_params
-        if "vu" not in q:
-            return None
-        try:
-            days = frozenset(date.fromisoformat(d) for d in q.getlist("jour"))
-        except ValueError as exc:
-            raise HTTPException(400, "Jour inconnu") from exc
-        return events.Choice(_number(q["vu"]), days, frozenset(q.getlist("logiciel")))
+    def remember(choice: events.Choice) -> str:
+        while len(choices) >= MAX_CHOICES:
+            choices.pop(next(iter(choices)), None)
+        code = secrets.token_urlsafe(16)
+        choices[code] = choice
+        return code
 
     @app.get("/evenements", response_class=HTMLResponse)
-    def raw_events(request: Request):
-        choice = picked(request)
-        return html(lambda c: events_page(c, choice))
+    def raw_events(c: str = ""):
+        return html(lambda x: events_page(x, choices.get(c), remember, lost=bool(c) and c not in choices))
+
+    @app.post("/api/evenements")
+    async def pick_events(request: Request):
+        """Les cases cochées. Jamais dans une adresse : le navigateur les garderait dans son historique."""
+        d = await body(request)
+        code, days, apps = str(d.get("c")), d.get("jours"), d.get("logiciels")
+        if not isinstance(days, list) or not isinstance(apps, list):
+            raise HTTPException(400, "Liste attendue")
+        choice = choices.get(code)
+        if choice is None:
+            raise HTTPException(409, "Cette page n’est plus à jour")
+        choices[code] = choice._replace(
+            days=frozenset(day for day in choice.all_days if day.isoformat() in days),
+            apps=frozenset(key for key in choice.all_apps if key in apps),
+        )
+        return JSONResponse({"ok": True})
 
     @app.get("/export-evenements.json")
-    def export_events(request: Request, voir: int = 0):
+    def export_events(c: str = "", voir: int = 0):
         """Les événements bruts, seulement depuis la page qui les montre. `voir` : à lire, sans l'enregistrer."""
-        choice = picked(request)
+        choice = choices.get(c)
         s = db.settings()
         a = Audit.load(s, demo_now(s) if s.get("demo") else now)
         if a.status == "setup":
             return RedirectResponse("/demarrage", status_code=303)
-        if choice is None or not events.spans(a, choice):
-            return RedirectResponse("/evenements" + ("?" + request.url.query if choice else ""), status_code=303)
+        if choice is None or choice.rules != events.rules(a) or not events.spans(a, choice):
+            return RedirectResponse("/evenements" + ("?c=" + quote(c) if c else ""), status_code=303)
         name = "workprint-%s.recording.json" % a.start.strftime("%Y-%m")
         return StreamingResponse(
             events.recording(db, a, choice),
