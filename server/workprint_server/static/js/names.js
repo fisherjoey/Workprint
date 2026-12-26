@@ -31,24 +31,34 @@
     if (!n) open(list, see, false); else if (!list.hidden) show();
   }
 
-  function send(names, force) {
+  function quoted(t) { return t.map(function (n) { return '« ' + n + ' »'; }).join(', '); }
+  function ask(question, label, run) {
+    var p = document.createElement('span'); p.className = 'wp-naside'; p.textContent = question + ' ';
+    p.appendChild(button(label, 'cp', run)); msg.hidden = false; msg.appendChild(p);
+  }
+  function send(names, sure) {
     go.disabled = true; fail(); say('Masquage en cours…');
-    return call('/api/names', { text: names, force: !!force }).then(function (r) {
+    return call('/api/names', Object.assign({ text: names }, sure)).then(function (r) {
+      if (r.pairs.length) {
+        // « Nordet ; Laval » : gardé tel quel, il ne masquerait jamais « Nordet »
+        say(' '); go.disabled = false;
+        ask('Rien n’est encore ajouté. ' + quoted(r.pairs) + '\u202f: est-ce le nom puis le prénom d’une même personne\u202f? Sinon, corrige la liste\u202f: un seul nom par ligne, sans la ville ni les autres colonnes.',
+          'Oui, nom et prénom', function () { send(text.value, { pairs: text.value === names }); });  // liste corrigée entre-temps : on redemande
+        return;
+      }
       text.value = ''; go.disabled = true;
       var t = r.added ? plural(r.added, 'nom ajouté', 'noms ajoutés') + (r.added < 2 ? '\u202f: « ' : ', par exemple « ') + r.example + ' ». Ce qui a déjà été noté est masqué aussi.' : r.aside.length ? '' : 'Ces noms étaient déjà dans la liste.';
       if (r.ignored) t += ' ' + plural(r.ignored, 'ligne sans nom ignorée.', 'lignes sans nom ignorées.');
+      if (r.left.length) t += ' Colonnes lues\u202f: ' + quoted(r.read) + '. Colonnes laissées de côté, donc pas masquées\u202f: ' + quoted(r.left) + '.';
       say(t.trim() || ' ');
       if (r.aside.length) {
         // trop courts ou trop courants : ils masqueraient presque tous les titres, la personne décide
-        msg.hidden = false;
-        var p = document.createElement('span'); p.className = 'wp-naside';
-        p.textContent = plural(r.aside.length, 'nom mis de côté, pas encore masqué', 'noms mis de côté, pas encore masqués') + '\u202f: ' +
+        ask(plural(r.aside.length, 'nom mis de côté, pas encore masqué', 'noms mis de côté, pas encore masqués') + '\u202f: ' +
           r.aside.slice(0, 12).map(function (a) { return '« ' + a.name + ' » (' + a.why + ')'; }).join(', ') + (r.aside.length > 12 ? '…' : '.') +
-          ' Un nom si court ou si courant serait masqué partout où ce mot apparaît. ';
-        p.appendChild(button(r.aside.length < 2 ? 'Le masquer quand même' : 'Les masquer quand même', 'cp', function () {
-          send(r.aside.map(function (a) { return '"' + a.name.replace(/"/g, '""') + '"'; }).join('\n'), true);
-        }));
-        msg.appendChild(p);
+          ' Un nom si court ou si courant serait masqué partout où ce mot apparaît.',
+          r.aside.length < 2 ? 'Le masquer quand même' : 'Les masquer quand même', function () {
+          send(r.aside.map(function (a) { return '"' + a.name.replace(/"/g, '""') + '"'; }).join('\n'), { force: true });
+        });
       }
       count(r.total);
     }).catch(function (e) { say(''); fail(e); });

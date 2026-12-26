@@ -71,18 +71,28 @@ est `client-masque`.
 
 **Un nom qui n'est pas dans la liste n'est pas masqué.**
 
-- « Marie Dupont » masque aussi « Dupont, Marie », « DUPONT_Marie.pdf » et « marie.dupont@… », avec ou sans
-  accents ni majuscules. « Martin » ne touche pas à « Martinique ».
-- « Marie Dupont » ne masque pas « Dupont » tout seul : il faut l'ajouter à part.
-- Ne sont pas reconnus : un nom abrégé (« M. Dup. »), mal orthographié, collé à d'autres mots en minuscules
-  (`cabinetdupont.fr`), ou corrigé pendant la frappe à la souris, avec les flèches ou après une pause. Les
-  captures d'écran et le nom des logiciels ne sont pas masqués non plus.
+- « Marie Dupont » masque aussi « Dupont, Marie », « DUPONT_Marie.pdf », « marie.dupont@… » et « Marie%20Dupont »
+  dans une adresse copiée, avec ou sans accents ni majuscules. « Martin » ne touche pas à « Martinique ».
+- L'initiale et la forme juridique sont facultatives : « Marie Dupont » masque aussi « Marie A. Dupont », et
+  « SARL Nordet » ou « Nordet S.E.N.C.R.L. » masquent aussi « Nordet ». Exception : « SA » est aussi un nom de
+  famille, « Nordet SA » ne masque donc pas « Nordet ». « Bois & Fils » masque aussi « Bois et Fils ».
+- « Marie Dupont » ou « M. Dupont » ne masquent pas « Dupont » tout seul : il faut l'ajouter à part.
+- Ne sont pas reconnus : un nom abrégé (« M. Dup. »), mal orthographié, collé à d'autres mots sans changement de
+  casse (`cabinetdupont.fr`, `FACTUREDUPONT.pdf`), codé dans un nom de domaine accentué (`xn--…`), ou corrigé
+  pendant la frappe à la souris, avec les flèches ou après une pause. Les captures d'écran et le nom des logiciels
+  ne sont pas masqués non plus.
+- Un nom tapé en plusieurs fois (une pause, un clic) est masqué quand la suite arrive : jusque-là, son début est
+  noté tel quel.
+- Un tableau doit garder sa ligne de titres (« Nom », « Prénom », « Client »…) : Workprint dit quelles colonnes il a
+  laissées de côté. Sans titres, il demande si les deux colonnes sont un nom et un prénom, et refuse une liste de
+  trois colonnes ou plus.
 - Un nom de moins de trois lettres, un mot courant ou un nom présent dans plus d'un titre sur quatre (à partir de
   40 titres notés) masquerait trop de choses : il est mis de côté et n'est masqué qu'après confirmation.
-- **Ce qui a déjà été noté est masqué aussi**, dès l'ajout du nom et pour de bon. Retirer un nom de la liste
-  ne le fait pas réapparaître.
+- **Ce qui a déjà été noté est masqué aussi**, dès l'ajout du nom et pour de bon : la base est réécrite. Retirer
+  un nom de la liste ne le fait pas réapparaître.
 - Un site dont le titre ou l'adresse contient un nom masqué ne peut plus être exclu : il faut l'exclure avant
-  d'ajouter le nom.
+  d'ajouter le nom. L'exclusion garde alors ce nom en clair, dans la base et dans Paramètres : c'est lui qui
+  permet de reconnaître le site.
 
 La liste est elle-même sensible. Elle est gardée avec les relevés, dans la base locale
 (`%LOCALAPPDATA%\Workprint\workprint.sqlite`). Cette base n'est pas chiffrée : un programme lancé avec le

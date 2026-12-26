@@ -85,6 +85,16 @@ def test_a_name_is_found_however_it_is_written(listed, text):
         ("Roy", "Roy et [CARTE]", "[CLIENT] et [CARTE]"),
         ("Carte", "[CARTE] carte", "[CARTE] [CLIENT]"),  # une marque déjà posée n'est jamais relue
         ("Client", "[CLIENT] client", "[CLIENT] [CLIENT]"),
+        ("Toitures Nordet S.E.N.C.R.L., s.r.l.", "Toitures Nordet - T2.pdf", "[CLIENT] - T2.pdf"),
+        ("Nordet S.A.R.L.", "Nordet, NORDET SARL, Nordet S.A.R.L", "[CLIENT], [CLIENT], [CLIENT]"),
+        ("SARL Nordet", "Nordet - bilan.pdf", "[CLIENT] - bilan.pdf"),
+        ("S.C.I. Les Tilleuls", "Les Tilleuls - bail.pdf", "[CLIENT] - bail.pdf"),
+        ("Bois & Fils inc.", "Bois et Fils, Bois and Fils, BOIS&FILS, Bois", "[CLIENT], [CLIENT], [CLIENT], Bois"),
+        ("Bois et Fils", "Bois & Fils - T2.pdf", "[CLIENT] - T2.pdf"),
+        ("Jean Roy", "Jean A. Roy, Roy_Jean_A.pdf, Jean Abel Roy", "[CLIENT], [CLIENT]_A.pdf, Jean Abel Roy"),
+        ("Roy, Jean A.", "Jean Roy et Jean A. Roy", "[CLIENT] et [CLIENT]"),
+        ("J. Roy", "J. Roy, Roy", "[CLIENT], Roy"),  # une initiale ne suffit pas à faire du nom seul un nom de la liste
+        ("Dechamps", "Remise 10%Dechamps, 50%de Dechamps", "Remise 10%[CLIENT], 50%de [CLIENT]"),
     ],
 )
 def test_names_and_their_neighbours(listed, text, expected):
@@ -95,6 +105,39 @@ def test_names_and_their_neighbours(listed, text, expected):
 
 def test_the_longest_name_wins():
     assert Names(["Roy", "Roy Tremblay", "Anne Roy Tremblay"]).mask("Anne Roy Tremblay") == "[CLIENT]"
+
+
+@pytest.mark.parametrize(
+    ("listed", "text", "expected"),
+    [
+        (["Marc Roy", "Roy Tremblay inc."], "Marc Roy Tremblay.pdf", "[CLIENT].pdf"),
+        (["Jean Roy", "Paul Roy"], "Paul Roy, Jean Roy, Jean Côté", "[CLIENT], [CLIENT], Jean Côté"),
+        (["Jean Roy", "Marie Roy"], "Jean Roy\nMarie Roy\nJean Roy", "[CLIENT]\n[CLIENT]\n[CLIENT]"),
+        (["Jean Roy", "Paul Roy"], "Lavoie\tPaul\nRoy\tJean\nNordet", "Lavoie\t[CLIENT]\nNordet"),
+    ],
+)
+def test_two_names_that_share_a_word_are_both_masked(listed, text, expected):
+    assert Names(listed).mask(text) == expected
+
+
+@pytest.mark.parametrize(
+    ("text", "expected"),
+    [
+        ("https://x.test/Clients/Anne%20C%C3%B4t%C3%A9/T1.pdf", "https://x.test/Clients/[CLIENT]/T1.pdf"),
+        ("file:///C:/Clients/C%C3%B4t%C3%A9,%20Anne.pdf - Edge", "file:///C:/Clients/[CLIENT].pdf - Edge"),
+        ("x.test/C%F4t%E9%2C%20Anne", "x.test/[CLIENT]"),  # ancien codage (Windows-1252)
+        (
+            "x.test/?r=https%3A%2F%2Fy.test%2FAnne%2520C%25C3%25B4t%25C3%25A9%2F1",
+            "x.test/?r=https%3A%2F%2Fy.test%2F[CLIENT]%2F1",
+        ),
+        ("x.test/Anne%20B.%20Co%CC%82te%CC%81%20", "x.test/[CLIENT]%20"),  # accents décomposés, initiale
+        ("x.test/a%20b/%C3%A9t%C3%A9?q=100%25", "x.test/a%20b/%C3%A9t%C3%A9?q=100%25"),  # rien à masquer : inchangé
+    ],
+)
+def test_a_name_in_a_coded_address_is_masked_in_any_text(text, expected):
+    """Un lien copié ou un titre qui est une adresse : « Anne%20C%C3%B4t%C3%A9 »."""
+    names = Names(["Anne Côté"])
+    assert names.mask(text) == expected == names.mask(expected)
 
 
 def test_an_empty_list_changes_nothing():
@@ -114,18 +157,49 @@ def test_an_empty_list_changes_nothing():
         ("\ufeffNo;Prénom;Nom;Ville\n1;Jean;Roy;Laval\n2;Anne;Côté;Lévis", ["Roy, Jean", "Côté, Anne"]),
         ("Raison sociale;Ville;Contact\nToitures Nordet inc.;Laval;x", ["Toitures Nordet inc."]),
         ("Client Name,City,Owner\nNordet Roofing Ltd,Laval,x", ["Nordet Roofing Ltd"]),
+        ("Nom\nCôté, Anne", ["Côté, Anne"]),
+        ("Nom;Prénom;Nom;Prénom\nRoy;Jean;Côté;Anne", ["Roy, Jean", "Côté, Anne"]),
+        ("Dénomination sociale;Ville\nToitures Nordet;Laval", ["Toitures Nordet"]),
+        ("Nom de l’entreprise\tVille\nToitures Nordet\tLaval", ["Toitures Nordet"]),
+        ("Nom,Prénom,Notes\nRoy,Jean,ok\nCôté,Anne,rappeler; urgent", ["Roy, Jean", "Côté, Anne"]),
+        ('Nom,Ville\n"Roy, Jean",Laval,,', ["Roy, Jean"]),
     ],
 )
 def test_lists_are_read_from_text_and_csv(text, expected):
-    assert parse_names(text)[0] == expected
+    assert parse_names(text).names == expected
 
 
-def test_unclear_columns_are_refused_not_guessed():
-    with pytest.raises(ValueError, match="Ligne 2") as error:
-        parse_names("Roy;Jean\nCôté;Anne;Laval")
+@pytest.mark.parametrize("text", ["Roy;Jean\nCôté;Anne;Laval", "Nom,Ville\nRoy,Laval\nCôté,Laval,QC,Canada"])
+def test_unclear_columns_are_refused_not_guessed(text):
+    with pytest.raises(ValueError, match="Ligne [23]") as error:
+        parse_names(text)
     assert "Côté" not in str(error.value)  # le message ne cite jamais un nom
-    names, ignored = parse_names("Roy\n12345\nx\n")
-    assert names == ["Roy"] and ignored == 2
+
+
+def test_lines_without_a_name_are_counted():
+    found = parse_names("Roy\n12345\nx\n")
+    assert found.names == ["Roy"] and found.ignored == 2
+
+
+def test_two_columns_without_titles_wait_for_a_confirmation(tmp_path):
+    """« Nordet ; Laval » n'est pas un nom et un prénom : gardé tel quel, il ne masquerait jamais « Nordet »."""
+    db = make_db(tmp_path)
+    c = client(db)
+    text = "Roy, Jean\nToitures Nordet;Laval\nTremblay"
+    r = c.post("/api/names", headers=POST, json={"text": text}).json()
+    assert r["pairs"] == ["Toitures Nordet, Laval", "Roy, Jean"]  # les plus douteux d'abord
+    assert r["added"] == r["total"] == 0 and db.names() == []  # rien n'est ajouté avant la réponse
+    r = c.post("/api/names", headers=POST, json={"text": "Roy, Jean\nTremblay", "pairs": True}).json()
+    assert r["pairs"] == [] and r["added"] == 2 and db.names() == ["Roy, Jean", "Tremblay"]
+    for alone in ('"Côté, Anne"', "Toitures Nordet, inc."):  # une seule colonne, ou un seul nom : pas de question
+        assert parse_names(alone).pairs == []
+
+
+def test_columns_left_out_are_named(tmp_path):
+    c = client(make_db(tmp_path))
+    text = "No;Nom du client;Nom du conjoint;\n1;Jean Roy;Anne Côté;\n"
+    r = c.post("/api/names", headers=POST, json={"text": text}).json()
+    assert r["added"] == 1 and r["read"] == ["Nom du client"] and r["left"] == ["No", "Nom du conjoint"]
 
 
 # -- écrire -----------------------------------------------------------------------------------------
@@ -219,6 +293,29 @@ def test_a_name_typed_in_several_goes_is_masked(tmp_path, batches):
     assert b"Tremb" not in files(tmp_path).replace(b"Louis Tremblay", b"")  # ni dans le journal de la base
 
 
+@pytest.mark.parametrize("late", [False, True])
+@pytest.mark.parametrize(
+    ("typed", "expected"),
+    [
+        (["laval", "dupont", "marie"], ["laval", "[CLIENT]", ""]),  # un formulaire : un clic par champ, sans espace
+        (["LAVAL", "DUPONT", "MARIE", "1 RUE X"], ["LAVAL", "[CLIENT]", "", "1 RUE X"]),
+        (["12 rue du lac", "marie ", "dupont", "laval"], ["12 rue du lac", "[CLIENT]", "", "laval"]),
+        (["facture payée", "tremb", "lay", "merci"], ["facture payée", "[CLIENT]", "", "merci"]),
+        (["bonjour", "tremblay", "merci"], ["bonjour", "[CLIENT]", "merci"]),
+        (["cher tremblay", "laval", "dupont", "marie"], ["cher [CLIENT]", "laval", "[CLIENT]", ""]),
+        (["tremb", " lay"], ["tremb", " lay"]),  # deux mots
+    ],
+)
+def test_a_name_typed_between_other_fields_is_masked(tmp_path, typed, expected, late):
+    names = ["Marie Dupont", "Tremblay"]
+    db = make_db(tmp_path, names=() if late else names)
+    for i, text in enumerate(typed):
+        db.record([{"type": "typing", "start": T0 + 20 * i, "end": T0 + 20 * i + 3, "app": "a.exe", "keys": 3, "text": text}])  # fmt: skip
+    if late:
+        db.add_names(names)
+    assert [r["text"] for r in db.query("SELECT text FROM typing ORDER BY t0")] == expected
+
+
 def test_pieces_from_another_program_or_much_later_are_not_joined(tmp_path):
     db = make_db(tmp_path, names=["Tremblay"])
     for i, (app, t, text) in enumerate((("a.exe", 0, "Tremb"), ("b.exe", 20, "lay"), ("a.exe", 5000, "lay"))):
@@ -265,6 +362,43 @@ def test_adding_a_name_masks_what_was_already_recorded(tmp_path):
     assert [r["text"] for r in db.query("SELECT text FROM typing WHERE app='a.exe'")] == ["[CLIENT]", ""]
     assert b"T1.pdf" in files(tmp_path)
     assert "Côté, Anne - T1".encode() not in files(tmp_path)  # effacé pour de bon, journal compris
+
+
+def test_a_name_cut_at_the_end_of_an_old_text_is_masked(tmp_path):
+    """La liste copiée depuis Excel est notée, et coupée à 2000 caractères, avant d'être collée dans Workprint."""
+    db = make_db(tmp_path)
+    label = "x" * 66 + " Marie Dupont-Lajoie"
+    db.record(
+        [
+            {"type": "copy", "ts": T0, "app": "excel.exe", "text": "x" * 12 + "\r\nLouise Lapointe" * 200},
+            {"type": "copy", "ts": T0 + 1, "app": "a.exe", "text": "Dossier Marie"},  # pas coupé : pas un début de nom
+            {"type": "focus", "start": T0, "end": T0 + 9, "app": "a.exe", "title": "x" * 286 + " Marie Dupont-Lajoie"},
+            {"type": "click", "ts": T0, "app": "a.exe", "control": "Bouton", "name": label},
+        ]
+    )
+    assert db.query("SELECT text FROM copies")[0]["text"].endswith("\nLouise Lapoint")
+    db.add_names(["Louise Lapointe", "Marie Dupont-Lajoie"])
+    long, short = (r["text"] for r in db.query("SELECT text FROM copies ORDER BY ts"))
+    assert long == "x" * 12 + "\r\n[CLIENT]" * 117 and short == "Dossier Marie"
+    assert db.query("SELECT title FROM focus")[0]["title"] == "x" * 286 + " [CLIENT]"
+    assert db.query("SELECT name FROM clicks")[0]["name"] == "x" * 66 + " [CLIENT]"
+
+
+def test_a_masked_name_leaves_nothing_in_the_file(tmp_path):
+    """SQLite laisse parfois un morceau de l'ancien texte entre deux lignes d'une page : la base est réécrite."""
+    db = make_db(tmp_path)
+    pad = random.Random(2)
+    db.record(
+        [
+            {"type": "net", "start": T0 + 10 * i, "end": T0 + 10 * i + 5, "app": "a.exe", "port": 443,
+             "host": "quatrebarbes-zephirin%s.test" % ("-x" * pad.randint(0, 2))}
+            for i in range(500)
+        ]
+    )  # fmt: skip
+    db.add_names([SECRET])
+    assert b"quatrebarbes" not in files(tmp_path)
+    db.remove_names([SECRET])
+    assert db.names() == [] and b"Quatrebarbes" not in files(tmp_path)
 
 
 def test_removing_a_name_stops_masking_but_restores_nothing(tmp_path):
@@ -324,6 +458,14 @@ def test_erase_removes_the_list_and_lowering_the_level_keeps_it(tmp_path):
     assert b"Quatrebarbes" not in files(tmp_path)
 
 
+@pytest.mark.parametrize("forget", [Database.erase_all, Database.remove_names])
+def test_a_list_that_is_gone_is_not_kept_in_memory(tmp_path, forget):
+    db = make_db(tmp_path, names=[SECRET])
+    assert db._listed.names == (SECRET,)
+    forget(db)
+    assert db._listed.names == ()
+
+
 # -- noms trop courts ou trop courants ----------------------------------------------------------------
 def test_short_and_common_names_wait_for_a_confirmation(tmp_path):
     db = make_db(tmp_path)
@@ -339,6 +481,19 @@ def test_a_name_seen_in_many_titles_is_doubtful():
     titles = [f"Nordet - fichier {i}" for i in range(30)] + [f"Autre {i}" for i in range(30)] + ["Roy.pdf"]
     assert list(doubts(["Nordet", "Roy"], titles)) == ["Nordet"]
     assert doubts(["Nordet"], titles[:5]) == {}  # trop peu de titres pour en juger
+
+
+def test_the_recorded_titles_decide_which_names_are_doubtful(tmp_path):
+    db = make_db(tmp_path)
+    titles = ["Nordet - fichier %d" % i for i in range(20)] + ["Autre %d" % i for i in range(25)] + ["Roy.pdf"]
+    db.record(
+        [
+            {"type": "focus", "start": T0 + i, "end": T0 + i + 1, "app": "a.exe", "title": t}
+            for i, t in enumerate(titles)
+        ]
+    )
+    r = client(db).post("/api/names", headers=POST, json={"text": "Nordet\nRoy"}).json()
+    assert r["aside"] == [{"name": "Nordet", "why": "dans 20 titres sur 46"}] and db.names() == ["Roy"]
 
 
 def test_bad_lists_are_refused(tmp_path):

@@ -17,7 +17,6 @@ import threading
 import time
 from datetime import datetime
 from pathlib import Path
-from urllib.parse import unquote
 
 from .config import LEVELS_ORDER, Audit, normalize
 from .mask import mask
@@ -73,14 +72,15 @@ EVENT_TABLES = {
 # Événements rattachés à un logiciel, effacés avec les fenêtres d'un site exclu.
 APP_EVENTS = ("copy", "paste", "typing", "click", "shot")
 
-# Colonnes de texte libre, où les noms de la liste sont masqués (la frappe est traitée à part, voir _typed).
+# Colonnes de texte libre, où les noms de la liste sont masqués, et longueur à laquelle `record` les coupe
+# (la frappe est traitée à part, voir _typed).
 NAME_COLUMNS = (
-    ("focus", "title"),
-    ("focus", "url"),
-    ("copies", "text"),
-    ("clicks", "name"),
-    ("clicks", "automation_id"),
-    ("net", "host"),
+    ("focus", "title", 300),
+    ("focus", "url", 500),
+    ("copies", "text", 2000),
+    ("clicks", "name", 80),
+    ("clicks", "automation_id", 60),
+    ("net", "host", 255),
 )
 PIECES_S = 600  # un nom tapé en plusieurs fois est reconnu si la frappe reprend dans les 10 min
 PIECES_LEN = 300  # longueur de la frappe précédente relue pour ça
@@ -105,10 +105,8 @@ def _m(value, size: int, names: Names) -> str:
 def _url(value, names: Names) -> str:
     """Adresse sans paramètres ni ancre : les jetons (liens de connexion, réinitialisation) n'y sont pas gardés."""
     url = mask(str(value or "").split("#", 1)[0].split("?", 1)[0][:20000])
-    plain = unquote(url)  # « C%C3%B4t%C3%A9 » → « Côté »
-    end = HOST_PART.match(plain).end()
-    clean = names.mask(plain[:end], HOST_MARK) + names.mask(plain[end:])
-    return (url if clean == plain else clean)[:500]
+    end = HOST_PART.match(url).end()
+    return (names.mask(url[:end], HOST_MARK) + names.mask(url[end:]))[:500]
 
 
 def _like(key: str) -> str:
@@ -309,7 +307,7 @@ class Database:
         with self._write_lock, self.conn() as c:
             c.executemany("INSERT OR IGNORE INTO names VALUES (?)", [(name,) for name in names])
             self._mask_recorded(c, self._names(c))
-        self._wipe()
+        self._rebuild()
 
     def remove_names(self, names: list[str] | None = None) -> None:
         """Retire des noms de la liste (tous sans argument). Ce qui a été masqué le reste."""
@@ -318,7 +316,8 @@ class Database:
                 c.execute("DELETE FROM names")
             else:
                 c.executemany("DELETE FROM names WHERE name=?", [(name,) for name in names])
-        self._wipe()
+            self._listed = Names()
+        self._rebuild()
 
     def recent_titles(self, limit: int = 5000) -> list[str]:
         sql = "SELECT title FROM focus WHERE title != '' GROUP BY title ORDER BY max(t0) DESC LIMIT ?"
@@ -326,7 +325,7 @@ class Database:
 
     @staticmethod
     def _mask_recorded(c: sqlite3.Connection, names: Names) -> None:
-        for table, column in NAME_COLUMNS:
+        for table, column, size in NAME_COLUMNS:
             known: dict[str, str] = {}
             changes = []
             for rowid, old in c.execute(f"SELECT rowid, {column} FROM {table} WHERE {column} != ''"):
@@ -338,6 +337,8 @@ class Database:
                         if column == "host"
                         else names.mask(old)
                     )
+                    if len(old) >= size:
+                        known[old] = names.mask_end(known[old])
                 if known[old] != old:
                     changes.append((known[old], rowid))
             # deux hôtes masqués au même instant deviennent la même ligne : une seule est gardée
@@ -434,6 +435,12 @@ class Database:
         log.warning("journal WAL occupé : il sera vidé dès que possible")
         self._retry_wipe()
         return False
+
+    def _rebuild(self) -> None:
+        """Réécrit toute la base, puis vide le journal : même remise à zéro, une page peut garder un bout de l'ancien texte."""
+        with self._write_lock:
+            self.conn().execute("VACUUM")
+        self._wipe()
 
     def _retry_wipe(self) -> None:
         if self._retrying:
@@ -536,9 +543,8 @@ class Database:
             c.execute("DELETE FROM labels WHERE source IS NOT 'catalog'")
             c.execute("DELETE FROM names")
             c.execute("DELETE FROM settings")
-        with self._write_lock:
-            self.conn().execute("VACUUM")
-        self._wipe()
+            self._listed = Names()
+        self._rebuild()
 
     # -- étiquettes ----------------------------------------------------------------------
     def seed_labels(self, catalog: dict) -> None:

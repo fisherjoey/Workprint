@@ -572,13 +572,16 @@ def create_app(
     def api_add_names(d: dict):
         text = d.get("text")
         try:
-            names, ignored = parse_names(text if isinstance(text, str) else "")
+            found = parse_names(text if isinstance(text, str) else "")
         except ValueError as exc:
             raise HTTPException(400, str(exc)) from exc
-        if not names:
+        if not found.names:
             raise HTTPException(400, "Aucun nom trouvé. Écris un nom par ligne.")
         known = set(db.names())
-        names = [n for n in names if n not in known]
+        if found.pairs and d.get("pairs") is not True:
+            # nom et prénom, ou client et ville ? rien n'est ajouté avant la réponse
+            return {"added": 0, "pairs": found.pairs[:3], "total": len(known)}
+        names = [n for n in found.names if n not in known]
         if len(known) + len(names) > MAX_NAMES:
             raise HTTPException(400, "Trop de noms\u202f: %d au plus" % MAX_NAMES)
         aside = {} if d.get("force") is True else doubts(names, db.recent_titles())
@@ -588,7 +591,10 @@ def create_app(
         return {
             "added": len(names),
             "example": names[0] if names else "",
-            "ignored": ignored,
+            "pairs": [],
+            "ignored": found.ignored,
+            "read": found.read,
+            "left": found.left,
             "aside": [{"name": n, "why": why} for n, why in aside.items()],
             "total": len(known) + len(names),
         }

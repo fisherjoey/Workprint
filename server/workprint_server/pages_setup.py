@@ -82,6 +82,7 @@ def names_card(ctx: Ctx) -> str:
         '<label class="cp wp-nfile"><input type="file" class="vh" accept=".txt,.csv">Lire un fichier (.txt, .csv)</label>'
         '<button type="button" class="h wp-excancel wp-ncancel">Fermer</button></div></div>'
         '<ul class="wp-list wp-nhelp"><li>« Marie Dupont » masque aussi « Dupont, Marie » et « DUPONT_Marie.pdf », mais pas « Dupont » tout seul%s: ajoute-le si besoin.</li>'
+        "<li>Depuis un tableau, garde la ligne de titres (Nom, Prénom, Client…)\u202f: elle dit quelles colonnes lire.</li>"
         "<li>Ce qui a déjà été noté est masqué aussi, tout de suite et pour de bon. Retirer un nom ne le fait pas réapparaître.</li>"
         "<li>La liste reste sur cet ordinateur, avec les relevés. Elle n’est jamais exportée, et « Tout effacer » l’efface aussi.</li></ul></div>"
         '<div id="wp-nlist" class="wp-nlist" hidden></div>'
