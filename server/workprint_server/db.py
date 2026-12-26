@@ -20,7 +20,7 @@ from pathlib import Path
 
 from .config import LEVELS_ORDER, Audit, normalize
 from .mask import mask
-from .names import HOST_MARK, Names
+from .names import CUT, HOST_MARK, MARK, Names
 
 log = logging.getLogger(__name__)
 
@@ -82,6 +82,8 @@ NAME_COLUMNS = (
     ("clicks", "automation_id", 60),
     ("net", "host", 255),
 )
+# Dans l'en-tête de la base, écrit avec les données : la base est à réécrire (_rebuild), même après un arrêt brutal.
+REWRITE_DUE, REWRITE_DONE = "PRAGMA user_version=1", "PRAGMA user_version=0"
 PIECES_S = 600  # un nom tapé en plusieurs fois est reconnu si la frappe reprend dans les 10 min
 PIECES_LEN = 300  # longueur de la frappe précédente relue pour ça
 HOST_PART = re.compile(r"(?:[A-Za-z][\w+.-]*://)?[^/]*")
@@ -89,6 +91,10 @@ HOST_PART = re.compile(r"(?:[A-Za-z][\w+.-]*://)?[^/]*")
 SHOT_NAME = re.compile(r"[\w-]{1,60}\.jpg")
 CHECKPOINT_TIMEOUT_MS = 2000
 CHECKPOINT_RETRY_S = 600
+
+
+class NotRewritten(Exception):
+    """Les données sont à jour, mais la base n'a pas pu être réécrite : un reste de l'ancien texte peut y être lisible."""
 
 
 def to_epoch(value) -> float:
@@ -107,6 +113,19 @@ def _url(value, names: Names) -> str:
     url = mask(str(value or "").split("#", 1)[0].split("?", 1)[0][:20000])
     end = HOST_PART.match(url).end()
     return (names.mask(url[:end], HOST_MARK) + names.mask(url[end:]))[:500]
+
+
+def _again(old: str, column: str, size: int, names: Names) -> str:
+    """Texte déjà noté, masqué avec la liste du moment. S'il a été coupé, le début d'un nom resté à la fin l'est aussi ;
+    « […] » garde la trace de la coupure, car le texte masqué est souvent plus court que la limite."""
+    if column == "host":
+        return names.mask(old, HOST_MARK)
+    text = old.removesuffix(CUT)
+    new = _url(text, names) if column == "url" else names.mask(text)
+    if len(old) != size and text == old:
+        return new
+    new = names.mask_end(new)
+    return old if new == text else new + CUT
 
 
 def _like(key: str) -> str:
@@ -142,6 +161,10 @@ class Database:
         from .labeling import load_catalog
 
         self.seed_labels(load_catalog())  # à chaque lancement : une mise à jour du catalogue arrive aussi ici
+        try:
+            self.rewrite_if_due()
+        except NotRewritten:
+            pass  # noté dans le journal ; Workprint démarre quand même et réessaiera
 
     def _connect(self) -> sqlite3.Connection:
         c = sqlite3.connect(str(self.path), timeout=30)
@@ -307,6 +330,7 @@ class Database:
         with self._write_lock, self.conn() as c:
             c.executemany("INSERT OR IGNORE INTO names VALUES (?)", [(name,) for name in names])
             self._mask_recorded(c, self._names(c))
+            c.execute(REWRITE_DUE)
         self._rebuild()
 
     def remove_names(self, names: list[str] | None = None) -> None:
@@ -316,8 +340,16 @@ class Database:
                 c.execute("DELETE FROM names")
             else:
                 c.executemany("DELETE FROM names WHERE name=?", [(name,) for name in names])
+            c.execute(REWRITE_DUE)
             self._listed = Names()
         self._rebuild()
+
+    def masked_sites(self, browsers) -> bool:
+        """Vrai si un site noté porte un nom masqué : on ne sait plus lequel, l'exclure n'efface donc pas ces moments."""
+        marks = ",".join("?" * len(browsers))
+        sql = f"""SELECT 1 FROM focus WHERE url LIKE ? OR (title LIKE ? AND lower(app) IN ({marks}))
+                  UNION ALL SELECT 1 FROM net WHERE host LIKE ? LIMIT 1"""
+        return bool(self.query(sql, (_like(HOST_MARK), _like(MARK), *browsers, _like(HOST_MARK))))
 
     def recent_titles(self, limit: int = 5000) -> list[str]:
         sql = "SELECT title FROM focus WHERE title != '' GROUP BY title ORDER BY max(t0) DESC LIMIT ?"
@@ -330,15 +362,7 @@ class Database:
             changes = []
             for rowid, old in c.execute(f"SELECT rowid, {column} FROM {table} WHERE {column} != ''"):
                 if old not in known:
-                    known[old] = (
-                        _url(old, names)
-                        if column == "url"
-                        else names.mask(old, HOST_MARK)
-                        if column == "host"
-                        else names.mask(old)
-                    )
-                    if len(old) >= size:
-                        known[old] = names.mask_end(known[old])
+                    known[old] = _again(old, column, size, names)
                 if known[old] != old:
                     changes.append((known[old], rowid))
             # deux hôtes masqués au même instant deviennent la même ligne : une seule est gardée
@@ -437,10 +461,22 @@ class Database:
         return False
 
     def _rebuild(self) -> None:
-        """Réécrit toute la base, puis vide le journal : même remise à zéro, une page peut garder un bout de l'ancien texte."""
-        with self._write_lock:
-            self.conn().execute("VACUUM")
-        self._wipe()
+        """Réécrit toute la base, puis vide le journal : même remise à zéro, une page peut garder un bout de l'ancien texte.
+        Si la réécriture échoue (disque plein), le journal est vidé quand même et elle reste à faire."""
+        try:
+            with self._write_lock:
+                self.conn().execute("VACUUM")
+                self.conn().execute(REWRITE_DONE)
+        except sqlite3.Error as exc:
+            log.exception("la base n'a pas pu être réécrite : nouvel essai au prochain lancement")
+            raise NotRewritten from exc
+        finally:
+            self._wipe()
+
+    def rewrite_if_due(self) -> None:
+        """Réécrit la base si ça n'a pas pu être fait après un masquage ou un effacement."""
+        if self.query("PRAGMA user_version")[0][0]:
+            self._rebuild()
 
     def _retry_wipe(self) -> None:
         if self._retrying:
@@ -488,6 +524,9 @@ class Database:
         (niveau Complet) et par les connexions vers un hôte qui contient le mot (dès Détaillé) ; on efface,
         pour le même logiciel, les fenêtres, la frappe, les copies, les collages, les clics et les captures
         de ces moments, puis ces connexions. Renvoie les captures à supprimer.
+
+        Les moments dont le titre ou l'adresse contenait un nom masqué restent : « dupont.ca » et « tremblay.ca »
+        sont devenus la même adresse, et en effacer une effacerait l'autre (voir `masked_sites`).
         """
         key = normalize(key)
         if not key:
@@ -543,6 +582,7 @@ class Database:
             c.execute("DELETE FROM labels WHERE source IS NOT 'catalog'")
             c.execute("DELETE FROM names")
             c.execute("DELETE FROM settings")
+            c.execute(REWRITE_DUE)
             self._listed = Names()
         self._rebuild()
 

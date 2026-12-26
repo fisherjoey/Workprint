@@ -4,9 +4,10 @@ La liste est donnée par la personne qui utilise le PC, ou par celle qui le pré
 la base locale (table `names`) et n'en sort pas : ni export, ni journal, ni réseau. Un nom est reconnu :
 
 - sans tenir compte des accents, des majuscules ni de ce qui sépare ses mots : « Côté Jean-Marc »,
-  « COTE_Jean.Marc », « jeanmarccote@… », ni du codage d'une adresse (« C%C3%B4t%C3%A9 ») ;
+  « COTE_Jean.Marc », « jeanmarccote@… », ni du codage d'une adresse (« C%C3%B4t%C3%A9 », « xn--ct-cja6b.ca ») ;
 - dans les deux ordres : « Jean-Marc Côté » et « Côté, Jean-Marc » ;
-- avec ou sans initiale (« Jean-Marc A. Côté ») ni forme juridique, « et » valant « & » ;
+- avec ou sans initiale (« Jean-Marc A. Côté ») ni forme juridique, « et » valant « & ». Les lettres d'une
+  raison sociale (« Gestion R & L ») n'en sont pas : sans elles, « gestion et » deviendrait [CLIENT] ;
 - en entier seulement : « Martin » ne touche ni « Martinique » ni « Martins ». Un chiffre ou une majuscule
   au milieu d'un mot le coupe : « Martin2024.pdf » et « FactureMartin » sont masqués.
 
@@ -21,7 +22,7 @@ import unicodedata
 from bisect import bisect_left, bisect_right
 from collections import Counter
 from functools import cached_property, lru_cache
-from itertools import accumulate
+from itertools import accumulate, dropwhile
 from typing import NamedTuple
 
 from .config import INVISIBLE
@@ -35,7 +36,10 @@ SHORT = 3  # moins de 3 lettres : à confirmer
 COMMON_SHARE, COMMON_MIN_TITLES = 4, 40  # un nom vu dans plus d'un titre sur 4 (sur 40 titres au moins) : à confirmer
 CODE = r"%(?:25)*[0-9A-Fa-f]{2}"  # « %20 » dans une adresse, « %2520 » si elle est codée deux fois
 CODED = re.compile(f"(?:{CODE})+")
-LONE = re.compile(r"(?<![^\W_])[^\W\d_](?![^\W_])")  # une lettre seule : « Jean A. Roy »
+# Un mot d'un nom de domaine accentué, tel qu'il circule sur le réseau (63 caractères au plus) : « xn--ct-cja6b ».
+PUNYCODE = re.compile(r"(?<![^\W_])xn--[a-z0-9-]{1,59}(?![^\W_]|-)", re.I)
+ELISION = {"'", "’"}  # « L'Heureux », « D'Amours » : une lettre seule qui n'est pas une initiale
+CUT = "[…]"  # à la fin d'un texte coupé puis raccourci par le masquage
 LETTERS = str.maketrans({"œ": "oe", "æ": "ae", "ø": "o", "ł": "l", "đ": "d"})
 # Facultatives dans un nom de la liste : « Mme Anne Roy » masque aussi « Roy, Anne », « Nordet inc. » aussi « Nordet ».
 TITLES = {"m", "mr", "mrs", "ms", "mme", "mlle", "dr", "me"}
@@ -96,16 +100,20 @@ def _decode(m: re.Match) -> str:
     )
 
 
-def _readings(text: str) -> set[str]:
-    """Le texte tel quel, décodé, et sans ses lettres seules : un nom est masqué si une de ces lectures le montre."""
-    texts = {text, CODED.sub(_decode, text)}
-    return texts | {LONE.sub(" ", t) for t in texts}
+def _accents(m: re.Match) -> str:
+    """« xn--ct-cja6b » → « côté », suivi de caractères invisibles : les positions ne changent pas."""
+    try:
+        text = m[0][4:].encode().decode("punycode")
+    except UnicodeError:
+        return m[0]
+    return text + "\u200b" * (len(m[0]) - len(text))
 
 
 class _Letters:
     """Les lettres et chiffres d'un texte, sans accents ni séparateurs, et l'endroit où il peut être coupé."""
 
     def __init__(self, text: str, base: int = 0, edges=()):
+        self.source = text
         out: list[str] = []
         self.at: list[list[int]] = []  # début et fin de chaque lettre dans le texte
         self.cuts: list[int] = []  # débuts de mot, y compris après un chiffre ou à une majuscule
@@ -136,10 +144,34 @@ class _Letters:
         self.text = "".join(out)
         self.cuts.append(len(out))
 
+    def words(self) -> list[tuple[int, int]]:
+        return list(zip(self.gaps, [*self.gaps[1:], len(self.text)], strict=False))
+
+    def alone(self, a: int, b: int) -> str | None:
+        """Ce qui suit une lettre seule (« . » pour « A. ») ; None pour un mot, un chiffre ou « L' »."""
+        after = self.source[self.at[a][1] : self.at[a][1] + 1] if b - a == 1 and not self.text[a].isdigit() else "'"
+        return None if after in ELISION else after
+
+    def without_initials(self) -> _Letters | None:
+        """Le même texte sans ses lettres seules : « Jean A. Roy » se lit aussi « Jean Roy ». None s'il n'en a pas."""
+        words = [(a, b) for a, b in self.words() if self.alone(a, b) is None]
+        if len(words) == len(self.gaps):
+            return None
+        out = _Letters("")
+        out.cuts = []
+        for a, b in words:
+            shift = len(out.at) - a
+            out.gaps.append(a + shift)
+            out.cuts += [c + shift for c in self.cuts[bisect_left(self.cuts, a) : bisect_left(self.cuts, b)]]
+            out.at += self.at[a:b]
+        out.text = "".join(self.text[a:b] for a, b in words)
+        out.cuts.append(len(out.text))
+        return out
+
 
 def _words(name: str) -> list[str]:
     letters = _Letters(name)
-    return [letters.text[a:b] for a, b in zip(letters.gaps, [*letters.gaps[1:], len(letters.text)], strict=False)]
+    return [letters.text[a:b] for a, b in letters.words()]
 
 
 def _is_legal(words: list[str]) -> bool:
@@ -147,23 +179,36 @@ def _is_legal(words: list[str]) -> bool:
     return "".join(words) in LEGAL and (len(words) == 1 or all(len(w) == 1 for w in words))
 
 
-def _core(words: list[str]) -> list[str]:
-    """Le nom sans forme juridique, ni civilité s'il reste alors un prénom et un nom."""
+def _without_legal(words: list[str]) -> list[str]:
     while n := next((n for n in range(1, len(words)) if _is_legal(words[-n:])), 0):
         words = words[:-n]
     while n := next((n for n in range(1, len(words)) if _is_legal(words[:n])), 0):
         words = words[n:]
-    return words[1:] if len(words) > 2 and words[0] in TITLES else words
+    return words
+
+
+def _core(words: list[str]) -> list[str]:
+    """Le nom sans forme juridique, ni civilité (« M. et Mme ») s'il reste alors un prénom et un nom."""
+    words = _without_legal(words)
+    rest = list(dropwhile(lambda w: w in TITLES or w in LINKS, words)) if words[:1] and words[0] in TITLES else words
+    return rest if len(rest) > 1 else words
+
+
+def _without_initials(name: str) -> list[str]:
+    """« Roy, Jean A. » → « roy jean ». Une initiale a un point, ou suit une virgule : « Plan B Conseil » n'en a pas."""
+    letters = _Letters(name)
+    after = [(letters.text[a:b], letters.alone(a, b)) for a, b in letters.words()]
+    return [word for word, ch in after if ch is None or (ch != "." and "," not in name)]
 
 
 def _forms(name: str) -> set[tuple[str, ...]]:
     """Les façons d'écrire un nom de la liste, avant de changer l'ordre des mots."""
     words = _words(" et ".join(part for part in name.split("&") if _words(part)))
     forms = {tuple(words), tuple(_core(words))}
-    for form in list(forms):
-        whole = tuple(w for w in form if len(w) > 1 or w.isdigit())
-        if len(whole) > 1:  # « Roy, Jean A. » masque aussi « Jean Roy », mais « J. Roy » ne masque pas « Roy »
-            forms.add(whole)
+    if not LINKS.intersection(words) and _without_legal(words) == words:  # une personne, pas une raison sociale
+        person = _without_initials(name)
+        if len(person) > 1:  # « Roy, Jean A. » masque aussi « Jean Roy », mais « J. Roy » ne masque pas « Roy »
+            forms |= {tuple(person), tuple(_core(person))}
     for form in list(forms):
         if LINKS.intersection(form[1:-1]):
             for link in ([], ["et"], ["and"]):
@@ -183,13 +228,14 @@ class Names:
             for words in _forms(name):
                 for i in range(len(words)):  # « Jean Marc Côté », « Marc Côté Jean », « Côté Jean Marc »
                     order = words[i:] + words[:i]
+                    if i and (order[0] in LINKS or order[-1] in LINKS):  # « Fils, Bois et » ne s'écrit pas
+                        continue
                     ends = [len("".join(order[:n])) for n in range(1, len(order))]
                     self._keys.setdefault("".join(order), []).append((frozenset(ends), name))
         self._longest = max(map(len, self._keys), default=0)
 
-    def _find(self, text: str, base: int, edges) -> list[tuple[int, int, str]]:
+    def _find(self, letters: _Letters) -> list[tuple[int, int, str]]:
         found: list[tuple[int, int, str]] = []
-        letters = _Letters(text, base, edges)
         for i, a in enumerate(letters.cuts):
             best = None
             for b in letters.cuts[i + 1 : i + 1 + self._longest]:
@@ -202,7 +248,7 @@ class Names:
                         break
             if best:
                 b, name = best
-                found.append((base + letters.at[a][0], base + letters.at[b - 1][1], name))
+                found.append((letters.at[a][0], letters.at[b - 1][1], name))
         return found
 
     def find(self, text: str, edges=()) -> list[tuple[int, int, str]]:
@@ -213,8 +259,19 @@ class Names:
         found, base = set(), 0
         for i, part in enumerate(MARKS.split(text)):
             if i % 2 == 0:
-                for reading in _readings(part):
-                    found.update(self._find(reading, base, edges))
+                plain = CODED.sub(_decode, part)
+                domains = [m.span() for m in PUNYCODE.finditer(plain)]
+                starts = [start for start, _ in domains]
+                # le texte tel quel ou décodé, avec ou sans ses lettres seules : un nom est masqué si une lecture le montre
+                for reading in {part, plain, PUNYCODE.sub(_accents, plain)}:
+                    letters = _Letters(reading, base, edges)
+                    short = letters.without_initials()
+                    for a, b, name in self._find(letters) + (self._find(short) if short else []):
+                        for k in {bisect_right(starts, a) - 1, bisect_left(starts, b) - 1} - {-1}:
+                            start, end = domains[k]
+                            if a < end:  # un mot codé est masqué en entier : le reste trahirait le nom
+                                a, b = min(a, start), max(b, end)
+                        found.add((base + a, base + b, name))
             base += len(part)
         return sorted(found)
 
@@ -270,6 +327,8 @@ class Names:
         letters = _Letters(CODED.sub(_decode, end))
         for a in letters.cuts[:-1]:
             start = letters.text[a:]
+            if len(start) < SHORT:  # une ou deux lettres : le début de presque n'importe quoi
+                break
             i = bisect_left(self._sorted, start)
             if i < len(self._sorted) and self._sorted[i].startswith(start):
                 return text[: len(text) - len(end) + letters.at[a][0]] + MARK
@@ -373,10 +432,10 @@ def doubts(names: list[str], titles: list[str]) -> dict[str, str]:
     """Noms à confirmer, et pourquoi : ils masqueraient des mots ordinaires ou presque tous les titres."""
     out: dict[str, str] = {}
     for name in names:
-        words = _core(_words(name))
-        if len("".join(words)) < SHORT:
+        forms = _forms(name)
+        if any(len("".join(words)) < SHORT for words in forms):
             out[name] = "trop court"
-        elif all(word in _common() for word in words):
+        elif any(all(word in _common() for word in words) for words in forms):
             out[name] = "mot courant"
     if len(titles) >= COMMON_MIN_TITLES:
         listed = Names(names)

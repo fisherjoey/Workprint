@@ -2,10 +2,12 @@
 
 import logging
 import random
+import sqlite3
 import sys
 import time
 import unicodedata
 from datetime import datetime
+from functools import partial
 from pathlib import Path
 
 import pytest
@@ -101,6 +103,79 @@ def test_names_and_their_neighbours(listed, text, expected):
     masked = Names([listed]).mask(text)
     assert masked == expected
     assert Names([listed]).mask(masked) == expected  # masquer deux fois ne change rien
+
+
+@pytest.mark.parametrize(
+    ("listed", "text"),
+    [
+        ("Gestion R & L inc.", "Comptabilité et gestion - Excel"),
+        ("Gestion R & L inc.", "Gestion et paie.xlsx, vente et gestion"),
+        ("J. & M. Roy", "Jean Roy et Anne - T1.pdf"),
+        ("H & M Canada", "Québec et Canada.xlsx"),
+        ("R & D Conseil inc.", "Audit et conseil - Word"),
+        ("R. D. Plan Conseil inc.", "Plan conseil 2026"),
+        ("Plan B Conseil", "Plan conseil 2026"),
+        ("Placements J et M", "Placements et dépôts, M. Placements"),
+        ("M. et Mme Roy", "Paul Roy et Mme Côté, Anne et Mme Roy, Roy"),
+        ("Et Vous", "chez vous et moi"),
+        ("L'Heureux, Anne", "Je suis heureux. Anne aussi"),
+        ("Côté", "https://xn--caf-dma.ca/xn--cafe et xn--99999999 xn--"),  # « café », et des codes sans accent ou faux
+    ],
+)
+def test_ordinary_words_near_a_listed_name_stay_readable(listed, text):
+    """Masquer est définitif : les lettres et le « et » d'une raison sociale ne sont pas des initiales."""
+    assert Names([listed]).mask(text) == text
+
+
+@pytest.mark.parametrize(
+    ("listed", "text", "expected"),
+    [
+        ("Gestion R & L inc.", "GESTION R&L - T2.pdf, Gestion R et L, gestion_rl", "[CLIENT] - T2.pdf, [CLIENT], [CLIENT]"),
+        ("J. & M. Roy", "J. et M. Roy, Roy J&M, J & M ROY", "[CLIENT], [CLIENT], [CLIENT]"),
+        ("Plan B Conseil", "Plan B Conseil, plan_b_conseil.pdf", "[CLIENT], [CLIENT].pdf"),
+        ("M. et Mme Roy", "M. & Mme Roy, Roy, M. et Mme", "[CLIENT], [CLIENT]"),
+        ("M. et Mme Jean Roy", "Roy_Jean.pdf, Mme Jean Roy", "[CLIENT].pdf, Mme [CLIENT]"),
+        ("Jean et Marie Roy", "Roy, Jean & Marie", "[CLIENT]"),
+        ("Roy, Jean A", "Jean Roy, Jean A. Roy", "[CLIENT], [CLIENT]"),
+        ("E\u0301ric A. Roy", "Éric Roy", "[CLIENT]"),
+        ("Louise L'Heureux", "Louise É. L'Heureux, L’Heureux, Louise A", "[CLIENT], [CLIENT] A"),  # « L' » n'est pas une initiale
+        ("Zoé D’Amours", "Zo%C3%A9%20A.%20D%27Amours", "[CLIENT]"),
+    ],
+)  # fmt: skip
+def test_company_letters_and_couples_are_still_found(listed, text, expected):
+    assert Names([listed]).mask(text) == expected
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "Éric A. Roy",
+        "E\u0301ric A. Roy",  # accent écrit à part
+        "%C3%89ric%20A.%20Roy",
+        "E%CC%81ric%20A.%20Roy",
+        "%C9ric%20A.%20Roy",
+        "Roy, E\u0301. Éric",
+        "É\u200bric\u200b A\u200b. Roy",
+    ],
+)
+def test_an_initial_is_skipped_however_the_accents_are_written(text):
+    assert Names(["Éric Roy"]).mask(f"Dossier {text} - T1.pdf") == "Dossier [CLIENT] - T1.pdf"
+
+
+@pytest.mark.parametrize(
+    ("listed", "text", "expected"),
+    [
+        ("Côté", "https://xn--ct-cja6b.ca/x", "https://[CLIENT].ca/x"),
+        ("Côté", "WWW.XN--CT-CJA6B.CA", "WWW.[CLIENT].CA"),
+        ("Côté", "x.test/?r=https%3A%2F%2Fxn--ct-cja6b.ca", "x.test/?r=https%3A%2F%2F[CLIENT].ca"),
+        ("Côté", "xn--cabinet-ct-k7a4k.ca", "[CLIENT].ca"),  # « cabinet-côté » : tout le mot codé, sinon le reste le trahit
+        ("Anne Côté", "anne@xn--ct-cja6b.ca, anne.xn--ct-cja6b.ca", "[CLIENT].ca, [CLIENT].ca"),
+        ("Straße", "xn--strae-oqa.de", "[CLIENT].de"),
+    ],
+)  # fmt: skip
+def test_a_name_in_an_accented_domain_is_masked(listed, text, expected):
+    names = Names([listed])
+    assert names.mask(text) == expected == names.mask(expected)
 
 
 def test_the_longest_name_wins():
@@ -268,6 +343,21 @@ def test_an_address_without_a_listed_name_is_kept_as_it_was(tmp_path):
     assert db.query("SELECT url FROM focus")[0]["url"] == url
 
 
+@pytest.mark.parametrize("late", [False, True])
+def test_an_accented_domain_is_masked_in_addresses_and_contacted_sites(tmp_path, late):
+    db = make_db(tmp_path, names=() if late else ["Côté"])
+    db.record(
+        [
+            {"type": "focus", "start": T0, "end": T0 + 9, "app": "chrome.exe", "title": "x", "url": "https://xn--ct-cja6b.ca/x"},
+            {"type": "net", "start": T0, "end": T0 + 9, "app": "chrome.exe", "host": "www.xn--ct-cja6b.ca", "port": 443},
+        ]
+    )  # fmt: skip
+    if late:
+        db.add_names(["Côté"])
+    assert db.query("SELECT url FROM focus")[0]["url"] == "https://client-masque.ca/x"
+    assert db.query("SELECT host FROM net")[0]["host"] == "www.client-masque.ca"
+
+
 def test_a_name_is_masked_before_the_text_is_cut(tmp_path):
     db = make_db(tmp_path, names=["Anne Côté"])
     db.record(
@@ -339,6 +429,25 @@ def test_a_site_under_a_masked_name_is_not_excluded_in_vain(tmp_path):
         assert r.status_code == 400 and "Retire ce nom de la liste" in r.json()["detail"], key
 
 
+def test_the_person_is_told_that_masked_moments_of_a_site_remain(tmp_path):
+    """« dupont.ca » et « tremblay.ca » deviennent la même adresse : rien ne dit laquelle effacer."""
+    db = make_db(tmp_path)
+    c = client(db)
+    note = "Ce qui a été noté sur un site dont le nom est masqué"
+    visit = lambda i, host: {"type": "focus", "start": T0 + 9 * i, "end": T0 + 9 * i + 5, "app": "chrome.exe", "title": "Accueil", "url": f"https://{host}/x"}  # noqa: E731, E501  # fmt: skip
+    db.record([visit(0, "dupont.ca"), visit(1, "tremblay.ca"), visit(2, "autre.ca")])
+    assert note not in c.get("/parametres").text
+    db.add_names(["Dupont", "Tremblay"])
+    r = c.post("/api/exclude", headers=POST, json={"key": "dupont.ca"})
+    assert r.status_code == 400 and "Retire ce nom de la liste" in r.json()["detail"] and "reste" in r.json()["detail"]
+    db.remove_names(["Dupont"])
+    db.record([visit(3, "dupont.ca")])
+    assert note in c.get("/parametres").text  # dit avant d'exclure
+    assert c.post("/api/exclude", headers=POST, json={"key": "dupont.ca"}).status_code == 200
+    urls = [r["url"] for r in db.query("SELECT url FROM focus ORDER BY t0")]
+    assert urls == ["https://client-masque.ca/x", "https://client-masque.ca/x", "https://autre.ca/x"]
+
+
 # -- ce qui a déjà été noté -------------------------------------------------------------------------
 def test_adding_a_name_masks_what_was_already_recorded(tmp_path):
     db = make_db(tmp_path)
@@ -379,9 +488,99 @@ def test_a_name_cut_at_the_end_of_an_old_text_is_masked(tmp_path):
     assert db.query("SELECT text FROM copies")[0]["text"].endswith("\nLouise Lapoint")
     db.add_names(["Louise Lapointe", "Marie Dupont-Lajoie"])
     long, short = (r["text"] for r in db.query("SELECT text FROM copies ORDER BY ts"))
-    assert long == "x" * 12 + "\r\n[CLIENT]" * 117 and short == "Dossier Marie"
-    assert db.query("SELECT title FROM focus")[0]["title"] == "x" * 286 + " [CLIENT]"
-    assert db.query("SELECT name FROM clicks")[0]["name"] == "x" * 66 + " [CLIENT]"
+    assert long == "x" * 12 + "\r\n[CLIENT]" * 117 + "[…]" and short == "Dossier Marie"
+    assert db.query("SELECT title FROM focus")[0]["title"] == "x" * 286 + " [CLIENT][…]"
+    assert db.query("SELECT name FROM clicks")[0]["name"] == "x" * 66 + " [CLIENT][…]"
+
+
+def test_a_company_name_leaves_ordinary_titles_alone(tmp_path):
+    db = make_db(tmp_path)
+    titles = ["Comptabilité et gestion - Excel", "Gestion et paie.xlsx", "Gestion R & L - T2.pdf"]
+    db.record([{"type": "focus", "start": T0 + i, "end": T0 + i + 1, "app": "a.exe", "title": t} for i, t in enumerate(titles)])  # fmt: skip
+    r = client(db).post("/api/names", headers=POST, json={"text": "Gestion R & L inc."}).json()
+    assert r["added"] == 1 and not r["aside"]
+    assert [r["title"] for r in db.query("SELECT title FROM focus ORDER BY t0")] == [*titles[:2], "[CLIENT] - T2.pdf"]
+
+
+def test_a_cut_name_is_masked_even_when_it_is_added_last(tmp_path):
+    """Masquer un premier nom raccourcit le texte : « […] » garde la trace de la coupure pour les noms suivants."""
+    db = make_db(tmp_path)
+    copy, title = "Paul Gagnon, " * 152 + "Louise Lapointe", ("Paul Gagnon " * 30)[:287] + " Louise Lapointe"
+    url = "https://x.test/Paul%20Gagnon/" + "a/" * 230 + "Louise%20Lapointe"
+    db.record(
+        [
+            {"type": "copy", "ts": T0, "app": "excel.exe", "text": copy[: 2000 - 7] + " Louise Lapointe"},
+            {"type": "focus", "start": T0, "end": T0 + 9, "app": "a.exe", "title": title, "url": url},
+        ]
+    )
+    db.add_names(["Paul Gagnon"])
+    texts = lambda: [db.query("SELECT text FROM copies")[0][0], *db.query("SELECT title, url FROM focus")[0]]  # noqa: E731
+    assert all(t.endswith("[…]") for t in texts())
+    db.add_names(["Marie Dupont"])  # un nom sans rapport entre les deux
+    db.add_names(["Louise Lapointe"])
+    assert not any("Loui" in t for t in texts()) and all(t.endswith("[CLIENT][…]") for t in texts())
+    masked = texts()
+    db.add_names(["Tremblay"])
+    assert texts() == masked
+
+
+def test_the_end_of_a_whole_text_is_not_taken_for_a_cut_name(tmp_path):
+    db = make_db(tmp_path)
+    titles = ["Paul Gagnon - Mise en page", "Paul Gagnon - Mise en page…", "Paul Gagnon, à"]
+    db.record([{"type": "focus", "start": T0 + i, "end": T0 + i + 1, "app": "a.exe", "title": t} for i, t in enumerate(titles)])  # fmt: skip
+    for name in ("Paul Gagnon", "Pageau", "Alarie"):
+        db.add_names([name])
+    assert [r["title"] for r in db.query("SELECT title FROM focus ORDER BY t0")] == [
+        "[CLIENT] - Mise en page", "[CLIENT] - Mise en page…", "[CLIENT], à"
+    ]  # fmt: skip
+
+
+def test_one_or_two_letters_at_a_cut_are_not_taken_for_a_name(tmp_path):
+    db = make_db(tmp_path)
+    title = "Paul Gagnon " + "x" * 285 + " de Laval"
+    db.record([{"type": "focus", "start": T0, "end": T0 + 9, "app": "a.exe", "title": title}])
+    db.add_names(["Paul Gagnon", "Desjardins"])
+    assert db.query("SELECT title FROM focus")[0]["title"] == "[CLIENT] " + "x" * 285 + " de[…]"
+
+
+class FullDisk(sqlite3.Connection):
+    """Une base dont le disque est plein : elle ne peut plus être réécrite."""
+
+    full = False
+
+    def execute(self, sql, *args):
+        if self.full and sql == "VACUUM":
+            raise sqlite3.OperationalError("database or disk is full")
+        return super().execute(sql, *args)
+
+
+@pytest.mark.parametrize("again", ["ajouter", "retirer", "relancer"])
+def test_a_base_that_could_not_be_rewritten_is_cleaned_later(tmp_path, monkeypatch, again):
+    monkeypatch.setattr(sqlite3, "connect", partial(sqlite3.connect, factory=FullDisk))
+    monkeypatch.setattr(FullDisk, "full", False)
+    db = make_db(tmp_path)
+    db.record([{"type": "copy", "ts": T0 + i, "app": "a.exe", "text": f"{SECRET} {i}"} for i in range(50)])
+    c = client(db)
+    FullDisk.full = True
+    r = c.post("/api/names", headers=POST, json={"text": SECRET})
+    assert r.status_code == 500 and "réécrite" in r.json()["detail"] and "Quatrebarbes" not in r.text
+    assert db.names() == [SECRET]  # masqué quand même, et le journal est vidé
+    assert {r["text"] for r in db.query("SELECT text FROM copies WHERE ts < ?", (T0 + 1,))} == {"[CLIENT] 0"}
+    assert (tmp_path / "w.sqlite-wal").stat().st_size == 0
+    assert Database(tmp_path / "w.sqlite").names() == [SECRET]  # toujours plein : Workprint démarre quand même
+    FullDisk.full = False
+    rebuilt = []
+    monkeypatch.setattr(Database, "_wipe", lambda self, wipe=Database._wipe: (rebuilt.append(1), wipe(self))[1])
+    if again == "ajouter":
+        assert c.post("/api/names", headers=POST, json={"text": SECRET}).json()["added"] == 0
+    elif again == "retirer":
+        assert c.post("/api/names/remove", headers=POST, json={"all": True}).json()["total"] == 0
+    else:
+        Database(tmp_path / "w.sqlite")
+    assert rebuilt == [1]
+    assert files(tmp_path).count(b"Quatrebarbes") == (0 if again == "retirer" else 2)  # la liste seule, et son index
+    Database(tmp_path / "w.sqlite")
+    assert rebuilt == [1]  # une seule fois
 
 
 def test_a_masked_name_leaves_nothing_in_the_file(tmp_path):
@@ -475,6 +674,12 @@ def test_short_and_common_names_wait_for_a_confirmation(tmp_path):
     assert db.names() == ["Anne Li", "Roy"]
     r = c.post("/api/names", headers=POST, json={"text": "Li\nClient", "force": True}).json()
     assert r["added"] == 2 and not r["aside"] and "Li" in db.names()
+
+
+def test_every_way_of_writing_a_name_is_checked():
+    """« H et M » masque aussi « HM », et « Mars, Avril B. » masque « avril mars » : à confirmer."""
+    names = ["H et M", "A & B inc.", "Mars, Avril B.", "Plan B Conseil", "Gestion R & L inc.", "Roy, Li A."]
+    assert doubts(names, []) == {"H et M": "trop court", "A & B inc.": "trop court", "Mars, Avril B.": "mot courant"}
 
 
 def test_a_name_seen_in_many_titles_is_doubtful():

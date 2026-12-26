@@ -389,16 +389,23 @@ def settings_page(ctx: Ctx) -> str:
         % (esc(n.lower()), esc(n), ic(n, 18), esc(n), kind)
         for kind, n in picks
     )
+    left = (
+        '<p class="wp-none wp-exleft">Ce qui a été noté sur un site dont le nom est masqué ([CLIENT]) n’est pas effacé'
+        "%s: Workprint ne sait plus de quel site il s’agit.</p>" % NB
+        if ctx.db.masked_sites(lab.browsers)
+        else ""
+    )
     if picks:
         pick = (
             '%s<div class="wp-picks" role="group" aria-label="Logiciels et sites vus sur cet ordinateur">%s</div>'
-            '<div class="wp-pf"><button type="button" class="bt wp-exgo" disabled>Exclure</button>'
+            '%s<div class="wp-pf"><button type="button" class="bt wp-exgo" disabled>Exclure</button>'
             '<button type="button" class="h wp-excancel">Annuler</button><span class="wp-err" role="alert"></span></div>'
         ) % (
             '<input type="search" class="wp-text wp-find" placeholder="Chercher" aria-label="Chercher un logiciel ou un site">'
             if len(picks) > 8
             else "",
             items,
+            left,
         )
     else:
         pick = '<p class="wp-none">Les logiciels et sites apparaîtront ici dès que tu les auras utilisés.</p>'

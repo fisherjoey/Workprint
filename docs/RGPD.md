@@ -76,23 +76,33 @@ est `client-masque`.
 - L'initiale et la forme juridique sont facultatives : « Marie Dupont » masque aussi « Marie A. Dupont », et
   « SARL Nordet » ou « Nordet S.E.N.C.R.L. » masquent aussi « Nordet ». Exception : « SA » est aussi un nom de
   famille, « Nordet SA » ne masque donc pas « Nordet ». « Bois & Fils » masque aussi « Bois et Fils ».
+- Si la liste contient « Marie A. Dupont » ou « Dupont, Marie A », « Marie Dupont » est masqué aussi. Les lettres
+  d'une entreprise ne s'enlèvent pas : « Gestion R & L inc. » ne masque pas « gestion et », et « Plan B Conseil »
+  ne masque pas « plan conseil ». Un nom avec « & », « et » ou une forme juridique est lu comme une entreprise.
 - « Marie Dupont » ou « M. Dupont » ne masquent pas « Dupont » tout seul : il faut l'ajouter à part.
 - Ne sont pas reconnus : un nom abrégé (« M. Dup. »), mal orthographié, collé à d'autres mots sans changement de
-  casse (`cabinetdupont.fr`, `FACTUREDUPONT.pdf`), codé dans un nom de domaine accentué (`xn--…`), ou corrigé
-  pendant la frappe à la souris, avec les flèches ou après une pause. Les captures d'écran et le nom des logiciels
-  ne sont pas masqués non plus.
+  casse (`cabinetdupont.fr`, `FACTUREDUPONT.pdf`), ou corrigé pendant la frappe à la souris, avec les flèches ou
+  après une pause. Les captures d'écran et le nom des logiciels ne sont pas masqués non plus.
+- Un nom de domaine accentué est lu aussi sous sa forme codée : « Côté » masque `xn--ct-cja6b.ca`. Un mot codé qui
+  contient un nom est masqué en entier.
 - Un nom tapé en plusieurs fois (une pause, un clic) est masqué quand la suite arrive : jusque-là, son début est
-  noté tel quel.
+  noté tel quel. Si « Dupont » est aussi seul dans la liste, il est masqué tout de suite, et « Marie » tapé ensuite
+  reste en clair.
 - Un tableau doit garder sa ligne de titres (« Nom », « Prénom », « Client »…) : Workprint dit quelles colonnes il a
   laissées de côté. Sans titres, il demande si les deux colonnes sont un nom et un prénom, et refuse une liste de
   trois colonnes ou plus.
 - Un nom de moins de trois lettres, un mot courant ou un nom présent dans plus d'un titre sur quatre (à partir de
   40 titres notés) masquerait trop de choses : il est mis de côté et n'est masqué qu'après confirmation.
 - **Ce qui a déjà été noté est masqué aussi**, dès l'ajout du nom et pour de bon : la base est réécrite. Retirer
-  un nom de la liste ne le fait pas réapparaître.
+  un nom de la liste ne le fait pas réapparaître. Si la base ne peut pas être réécrite (disque plein), les noms sont
+  masqués, mais un morceau de l'ancien texte peut rester dans le fichier : Workprint le dit, et réessaie au prochain
+  changement de la liste ou au prochain lancement.
+- Un long texte est coupé quand il est noté, parfois au milieu d'un nom. Ce début de nom est masqué aussi quand on
+  ajoute le nom à la liste. « […] » montre alors où le texte a été coupé.
 - Un site dont le titre ou l'adresse contient un nom masqué ne peut plus être exclu : il faut l'exclure avant
   d'ajouter le nom. L'exclusion garde alors ce nom en clair, dans la base et dans Paramètres : c'est lui qui
-  permet de reconnaître le site.
+  permet de reconnaître le site. Exclure un site n'efface pas ce qui y a été noté sous un nom
+  masqué : `dupont.ca` et `tremblay.ca` sont devenus la même adresse, et Workprint ne sait plus laquelle effacer.
 
 La liste est elle-même sensible. Elle est gardée avec les relevés, dans la base locale
 (`%LOCALAPPDATA%\Workprint\workprint.sqlite`). Cette base n'est pas chiffrée : un programme lancé avec le
@@ -113,8 +123,8 @@ de niveau la garde. Le fichier d'origine n'est ni copié ni supprimé par Workpr
 - On exclut un logiciel ou un site en le cochant parmi ceux déjà vus sur le PC (un nom jamais vu
   n'exclurait rien). Exclure un logiciel ou un site efface aussi ce qui y avait déjà été noté : temps, frappe, copies,
   collages, clics, captures. Pour un site, Workprint retrouve les moments passés dessus par le titre
-  des fenêtres, l'adresse ou les connexions notées ; au niveau Essentiel, sans titres ni sites, ce
-  qui a été fait sur ce site avant l'exclusion ne peut pas être retrouvé.
+  des fenêtres, l'adresse ou les connexions notées ; au niveau Essentiel, sans titres ni sites, ou si le nom
+  du site est masqué, ce qui a été fait sur ce site avant l'exclusion ne peut pas être retrouvé.
 - « Effacer à la fin », activé par défaut, supprime tous les relevés 30 jours après la fin (au
   prochain lancement de Workprint si le PC était éteint ce jour-là).
 - « Tout effacer maintenant », dans Paramètres, supprime tout tout de suite, y compris la liste des noms à masquer. L'effacement est

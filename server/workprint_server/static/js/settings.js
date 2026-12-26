@@ -154,7 +154,10 @@
   if (go) go.addEventListener('click', function () {
     var names = chosen(); if (!names.length) return;
     var what = names.length === 1 ? names[0] : names.slice(0, -1).join(', ') + ' et ' + names[names.length - 1];
-    dialog({ title: 'Exclure ' + what + '\u202f?', text: 'Workprint ne notera plus rien dans ' + what + ' et efface dès maintenant ce qui y a été noté.', okLabel: 'Exclure',
+    // les moments d'un site masqué ne peuvent pas être retrouvés : dit avant de confirmer
+    var site = Array.prototype.some.call(pick.querySelectorAll('.wp-pi.on small'), function (k) { return k.textContent === 'Site'; });
+    var left = site && pick.querySelector('.wp-exleft');
+    dialog({ title: 'Exclure ' + what + '\u202f?', text: 'Workprint ne notera plus rien dans ' + what + ' et efface dès maintenant ce qui y a été noté.' + (left ? ' ' + left.textContent : ''), okLabel: 'Exclure',
       ok: function () {
         names.reduce(function (p, k) { return p.then(function () { return post('/api/exclude', { key: k, erase: true }); }); }, Promise.resolve())
           .then(reload, function (e) { err.textContent = message(e); });

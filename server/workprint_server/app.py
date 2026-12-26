@@ -38,9 +38,9 @@ from .config import (
     normalize,
     pause_end,
 )
-from .db import Database
+from .db import Database, NotRewritten
 from .labeling import Labeler
-from .names import HOST_MARK, MARK, MAX_NAMES, doubts, parse_names
+from .names import HOST_MARK, MARK, MAX_NAMES, Names, doubts, parse_names
 from .pages import Ctx, today_page
 from .pages import days_page as _days_page
 from .pages_audit import data_page, export_cols, export_rows, overview_page, to_csv, to_json
@@ -543,13 +543,15 @@ def create_app(
         key = exe or normalize(raw)  # un navigateur ou un logiciel par son .exe ; sinon un site, par un mot
         if not exe and len(key) < 3:
             raise HTTPException(400, "Nom trop court : 3 caractères au moins")
-        if not exe and (HOST_MARK in key or normalize(MARK) in key):
-            raise HTTPException(
-                400,
-                "Un nom de ta liste est masqué dans ce site\u202f: Workprint ne pourrait pas le reconnaître. "
-                "Retire ce nom de la liste, ouvre le site, exclus-le, puis remets le nom.",
-            )
-        if not _seen(key, exe):  # un nom au hasard n'exclurait rien : seulement ce qui a été vu sur ce PC
+        masked = not exe and (HOST_MARK in key or normalize(MARK) in key)
+        if masked or not _seen(key, exe):  # un nom au hasard n'exclurait rien : seulement ce qui a été vu sur ce PC
+            if masked or Names(db.names()).find(key):
+                raise HTTPException(
+                    400,
+                    "Un nom de ta liste est masqué dans ce site\u202f: Workprint ne pourrait pas le reconnaître. "
+                    "Retire ce nom de la liste, ouvre le site, exclus-le, puis remets le nom. "
+                    "Ce qui y a déjà été noté reste, sous [CLIENT].",
+                )
             raise HTTPException(400, "Choisis un logiciel ou un site déjà vu sur cet ordinateur.")
         excl = [e for e in db.settings().get("excluded") or [] if isinstance(e, dict) and e.get("key") != key]
         excl.append({"key": key, "label": label})
@@ -567,6 +569,16 @@ def create_app(
     def api_names():
         """La liste, montrée seulement sur demande : aucune page ne la contient."""
         return JSONResponse({"names": db.names()})
+
+    def rewritten(change, *args) -> None:
+        try:
+            change(*args)
+        except NotRewritten as exc:
+            raise HTTPException(
+                500,
+                "C’est fait, mais la base n’a pas pu être réécrite (disque plein\u202f?)\u202f: un morceau de l’ancien texte "
+                "peut y rester. Libère de la place, puis recommence, ou relance Workprint.",
+            ) from exc
 
     @action("/api/names", "settings")
     def api_add_names(d: dict):
@@ -587,7 +599,9 @@ def create_app(
         aside = {} if d.get("force") is True else doubts(names, db.recent_titles())
         names = [n for n in names if n not in aside]
         if names:
-            db.add_names(names)
+            rewritten(db.add_names, names)
+        else:
+            rewritten(db.rewrite_if_due)
         return {
             "added": len(names),
             "example": names[0] if names else "",
@@ -603,9 +617,9 @@ def create_app(
     def api_remove_names(d: dict):
         names = d.get("names")
         if d.get("all") is True:
-            db.remove_names()
+            rewritten(db.remove_names)
         elif isinstance(names, list):
-            db.remove_names([str(n) for n in names])
+            rewritten(db.remove_names, [str(n) for n in names])
         else:
             raise HTTPException(400, "Nom attendu")
         return {"total": len(db.names())}

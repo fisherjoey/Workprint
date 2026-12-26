@@ -5,7 +5,7 @@
   function $(sel) { return card.querySelector(sel); }
   var add = $('.wp-nadd'), see = $('.wp-nsee'), form = $('#wp-nform'), list = $('#wp-nlist'), text = $('.wp-ntext'), go = $('.wp-ngo');
   var msg = $('.wp-nmsg'), err = $('.wp-nerr'), file = $('.wp-nfile input');
-  var SHOWN = 200;
+  var SHOWN = 200, busy = false;
   function call(url, data) {
     var o = { credentials: 'same-origin' };
     if (data) { o.method = 'POST'; o.headers = { 'Content-Type': 'application/json' }; o.body = JSON.stringify(data); }
@@ -19,7 +19,9 @@
   function plural(n, one, many) { return n.toLocaleString('fr-FR') + ' ' + (n < 2 ? one : many); }
   function flat(t) { return t.normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase(); }
   function say(t) { msg.textContent = t || ''; msg.hidden = !t; }
-  function fail(e) { err.textContent = e ? e.message : ''; err.hidden = !e; go.disabled = !text.value.trim(); }
+  function ready() { go.disabled = busy || !text.value.trim(); }
+  function wait(on) { busy = text.readOnly = file.disabled = on; ready(); }  // un second envoi remplacerait la réponse du premier
+  function fail(e) { err.textContent = e ? e.message : ''; err.hidden = !e; ready(); }
   function button(label, cls, run) {
     var b = document.createElement('button'); b.type = 'button'; b.className = cls; b.textContent = label;
     b.addEventListener('click', function () { run(b); }); return b;
@@ -37,16 +39,17 @@
     p.appendChild(button(label, 'cp', run)); msg.hidden = false; msg.appendChild(p);
   }
   function send(names, sure) {
-    go.disabled = true; fail(); say('Masquage en cours…');
+    wait(true); fail(); say('Masquage en cours…');
     return call('/api/names', Object.assign({ text: names }, sure)).then(function (r) {
+      wait(false);
       if (r.pairs.length) {
         // « Nordet ; Laval » : gardé tel quel, il ne masquerait jamais « Nordet »
-        say(' '); go.disabled = false;
+        say(' ');
         ask('Rien n’est encore ajouté. ' + quoted(r.pairs) + '\u202f: est-ce le nom puis le prénom d’une même personne\u202f? Sinon, corrige la liste\u202f: un seul nom par ligne, sans la ville ni les autres colonnes.',
           'Oui, nom et prénom', function () { send(text.value, { pairs: text.value === names }); });  // liste corrigée entre-temps : on redemande
         return;
       }
-      text.value = ''; go.disabled = true;
+      text.value = ''; ready();
       var t = r.added ? plural(r.added, 'nom ajouté', 'noms ajoutés') + (r.added < 2 ? '\u202f: « ' : ', par exemple « ') + r.example + ' ». Ce qui a déjà été noté est masqué aussi.' : r.aside.length ? '' : 'Ces noms étaient déjà dans la liste.';
       if (r.ignored) t += ' ' + plural(r.ignored, 'ligne sans nom ignorée.', 'lignes sans nom ignorées.');
       if (r.left.length) t += ' Colonnes lues\u202f: ' + quoted(r.read) + '. Colonnes laissées de côté, donc pas masquées\u202f: ' + quoted(r.left) + '.';
@@ -61,11 +64,11 @@
         });
       }
       count(r.total);
-    }).catch(function (e) { say(''); fail(e); });
+    }).catch(function (e) { wait(false); say(''); fail(e); });
   }
   add.addEventListener('click', function () { open(form, add, form.hidden); if (!form.hidden) text.focus(); });
   $('.wp-ncancel').addEventListener('click', function () { text.value = ''; fail(); open(form, add, false); add.focus(); });
-  text.addEventListener('input', function () { go.disabled = !text.value.trim(); });
+  text.addEventListener('input', ready);
   go.addEventListener('click', function () { send(text.value); });
   // Excel enregistre ses CSV en Windows-1252 et son « texte Unicode » en UTF-16 : les accents doivent rester justes
   function decode(buf) {
@@ -76,7 +79,7 @@
   file.addEventListener('change', function () {
     var f = file.files[0]; file.value = '';
     if (!f) return;
-    f.arrayBuffer().then(function (buf) { text.value = decode(buf); go.disabled = !text.value.trim(); go.focus(); say('Vérifie la liste, puis masque ces noms.'); fail(); },
+    f.arrayBuffer().then(function (buf) { text.value = decode(buf); ready(); go.focus(); say('Vérifie la liste, puis masque ces noms.'); fail(); },
       function () { fail(new Error('Ce fichier n’a pas pu être lu.')); });
   });
 
