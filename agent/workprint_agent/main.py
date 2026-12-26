@@ -316,11 +316,16 @@ class Agent:
             self.collector.network.discard()
 
     def _apply_ceiling(self) -> None:
-        """Limite de niveau posée sur le PC pendant l'audit. Elle s'applique déjà (voir Audit.level) ; ici,
-        le niveau enregistré baisse pour de bon et ce qui était en mémoire au-dessus est oublié."""
-        if self.level() != self.audit.settings["level"] and self.db.cap_level():
+        """Limite de niveau posée sur le PC pendant l'audit. Elle s'applique déjà (voir Audit.level) ; ici, ce
+        qui était en mémoire au-dessus est oublié et le niveau enregistré baisse pour de bon, sauf si la
+        limite est illisible."""
+        if self.level() == self.audit.settings["level"]:
+            return
+        if self.db.cap_level():
             self.reload("level")
             log.info("limite posée sur ce PC : niveau baissé (%s)", self.level())
+        else:
+            self._apply_level()
 
     def _fresh_audit(self) -> Audit:
         """État de l'audit à l'heure réelle (l'horloge est relue au moins toutes les 10 s)."""

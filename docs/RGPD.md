@@ -48,12 +48,15 @@ plus basse l'emporte.
 - La limite est appliquée par la collecte, au moment d'écrire dans la base, au lancement de l'audit et à
   chaque changement de niveau.
 - Si elle est illisible ou si sa valeur est inconnue (accès refusé, faute de frappe), seul Essentiel est
-  permis, et l'écran le dit.
+  permis tant qu'elle n'est pas corrigée, et l'écran le dit. Le niveau choisi avant reprend ensuite, si la
+  limite le permet ; Paramètres le signale et propose de rester au niveau Essentiel.
 - Posée pendant un audit d'un niveau plus haut, elle s'applique tout de suite, sans relancer Workprint. Ce
   qui était encore en mémoire est écrit sans les détails qui la dépassent. Le niveau de l'audit baisse pour
   de bon : si la limite est retirée, il ne remonte pas tout seul, c'est à la personne de le changer.
 - Ce qui a déjà été noté au-dessus de la limite est gardé. Paramètres le signale et propose de l'effacer ;
-  « Effacer à la fin » et « Tout effacer maintenant » s'appliquent comme d'habitude.
+  « Effacer à la fin » et « Tout effacer maintenant » s'appliquent comme d'habitude. Comme après toute baisse
+  de niveau, le texte copié ou tapé n'apparaît plus dans Données ni dans les exports, même s'il est gardé.
+  Les titres de fenêtres et les adresses de pages déjà notés peuvent encore y figurer.
 
 La limite n'empêche pas quelqu'un de modifier Workprint lui-même.
 

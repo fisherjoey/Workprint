@@ -846,7 +846,7 @@ def test_site_icons_are_read_from_the_browser_cache(tmp_path):
     assert favicons.find(["x.fr"], [("chromium", tmp_path / "absent")]) is None
 
 
-def test_site_icon_only_for_sites_already_seen_and_allowed(tmp_path):
+def test_site_icon_only_for_sites_already_seen_and_allowed(tmp_path, monkeypatch):
     asked = []
 
     def fake(hosts):
@@ -881,6 +881,10 @@ def test_site_icon_only_for_sites_already_seen_and_allowed(tmp_path):
     assert ["mail.google.com"] in asked and ["dribbble.com"] in asked and len(asked) == 2
     c.post("/api/exclude", headers=POST, json={"key": "Dribbble", "erase": True})
     assert c.get("/icone/Dribbble").headers["content-type"].startswith("image/svg")  # exclu : plus d'icône
+    assert c.get("/icone/Gmail").headers["content-type"] == "image/png"
+    with monkeypatch.context() as m:  # limite posée pendant l'audit : même une icône déjà en mémoire n'est plus servie
+        m.setenv("WORKPRINT_NIVEAU_MAX", "essentiel")
+        assert c.get("/icone/Gmail").headers["content-type"].startswith("image/svg")
     c.post("/api/level", headers=POST, json={"level": "essential", "erase": True})
     assert c.get("/icone/Gmail").headers["content-type"].startswith("image/svg")  # Essentiel : pas de sites
 
@@ -1034,8 +1038,7 @@ def test_level_above_the_ceiling_is_refused(tmp_path, monkeypatch):
 
 def test_ceiling_set_during_an_audit(tmp_path, monkeypatch):
     """La collecte baisse tout de suite, ce qui était déjà noté reste, et retirer la limite ne remonte rien."""
-    monkeypatch.setenv("WORKPRINT_DATA", str(tmp_path))
-    db, c = _api(tmp_path, datetime(2026, 6, 1, 15), **RUNNING, level="complete")
+    db = running_db(tmp_path, "complete")
     db.record(_ev(T0))
     monkeypatch.setenv(CEILING, "detaille")
     db.record(_ev(T0 + 100))
@@ -1045,6 +1048,34 @@ def test_ceiling_set_during_an_audit(tmp_path, monkeypatch):
     monkeypatch.delenv(CEILING)
     db.record(_ev(T0 + 200))
     assert [r["text"] for r in db.query("SELECT text FROM copies ORDER BY ts")] == ["x", "", ""]
-    # « Effacer ce qui a été noté en plus », sans changer de niveau
-    assert c.post("/api/level", headers=POST, json={"level": "detailed", "erase": True}).status_code == 200
-    assert not any(r["text"] for r in db.query("SELECT text FROM copies"))
+
+
+def test_unreadable_ceiling_does_not_replace_the_chosen_level(tmp_path, monkeypatch):
+    """Une faute de frappe dans la limite : Essentiel tant qu'elle dure, puis le niveau choisi reprend."""
+    db = running_db(tmp_path)
+    for i, (ceiling, title) in enumerate([("detailles", ""), ("detaille", "Suivi.xlsx - Excel")]):
+        monkeypatch.setenv(CEILING, ceiling)
+        assert not db.cap_level()
+        db.record([{"type": "focus", "start": T0 + 60 * i, "end": T0 + 60 * i + 30, "app": "excel.exe",
+                    "title": "Suivi.xlsx - Excel"}])  # fmt: skip
+        assert db.query("SELECT title FROM focus ORDER BY t0 DESC")[0]["title"] == title
+    assert db.settings()["level"] == "detailed"
+
+
+@pytest.mark.parametrize(("now", "titles"), [("detailed", ["Suivi.xlsx - Excel"]), ("essential", [""])])
+def test_erasing_what_is_above_the_level_never_changes_it(tmp_path, monkeypatch, now, titles):
+    """« Effacer ce qui a été noté en plus » suit le niveau du moment, même depuis une page ouverte avant."""
+    monkeypatch.setenv("WORKPRINT_DATA", str(tmp_path))
+    db, c = _api(tmp_path, datetime(2026, 6, 1, 15), **RUNNING, level="complete")
+    db.record([*_events(), {"type": "shot", "ts": T0, "app": "excel.exe", "file": "a.jpg"}])
+    (tmp_path / "captures").mkdir()
+    (tmp_path / "captures" / "a.jpg").write_bytes(b"jpg")
+    monkeypatch.setenv(CEILING, "detaille")
+    db.cap_level()
+    if now != "detailed":
+        c.post("/api/level", headers=POST, json={"level": now})
+    assert c.post("/api/erase-extra", headers=POST, json={}).status_code == 200
+    assert db.settings()["level"] == now
+    assert [(r["title"], r["url"]) for r in db.query("SELECT title, url FROM focus")] == [(t, "") for t in titles]
+    assert not any(r["text"] for r in db.query("SELECT text FROM typing"))
+    assert not db.query("SELECT 1 FROM shots") and not (tmp_path / "captures" / "a.jpg").exists()

@@ -83,16 +83,16 @@ def _never(texts) -> str:
     )
 
 
-def _ceiling() -> tuple[str, str]:
-    """(niveau le plus haut permis sur ce PC, la raison à montrer sous les niveaux)."""
+def _ceiling() -> tuple[str, bool, str]:
+    """(niveau le plus haut permis sur ce PC, limite bien lue, la raison à montrer sous les niveaux)."""
     top, readable = max_level()
     note = ceiling_note(top, readable)
-    return top, '<p class="wp-cap" id="wp-cap">%s</p>' % note if note else ""
+    return top, readable, '<p class="wp-cap" id="wp-cap">%s</p>' % note if note else ""
 
 
 def start_page(ctx: Ctx) -> str:
     lv = LEVELS_ORDER.index(ctx.audit.level)
-    top, note = _ceiling()
+    top, _, note = _ceiling()
     cards = "".join(
         '<div role="radio" aria-checked="%s" tabindex="%d" class="wp-lv%s" data-lv="%s" data-i="%d"%s><div style="display:flex;justify-content:space-between;align-items:baseline;gap:8px">'
         '<b style="font-weight:500;font-size:15.5px">%s</b>%s</div><div style="font-size:13px;color:#5F6470;margin-top:4px">%s</div></div>'
@@ -315,13 +315,23 @@ def settings_page(ctx: Ctx) -> str:
         else ""
     )
     lv = LEVELS_ORDER.index(au.level)
-    top, note = _ceiling()
+    top, readable, note = _ceiling()
+    if not readable and au.status == "running" and above(au["level"], top):
+        note += (
+            '<p class="wp-cap">Le niveau %s que tu avais choisi reprendra quand la limite sera corrigée, si elle '
+            'le permet. <button type="button" data-act="stay">Rester au niveau %s</button></p>'
+        ) % (LEVEL_NAMES[au["level"]], LEVEL_NAMES[top])
     kept = ctx.data_level() if note else au.level
     if above(kept, au.level):
         note += (
-            '<p class="wp-cap">Ce qui a déjà été noté au niveau %s est gardé sur cet ordinateur. '
-            '<button type="button" data-act="extra" data-lv="%s">Effacer ce qui a été noté en plus</button></p>'
-        ) % (LEVEL_NAMES[kept], au.level)
+            '<p class="wp-cap">Ce qui a déjà été noté au niveau %s est gardé sur cet ordinateur.%s '
+            '<button type="button" data-act="extra">Effacer ce qui a été noté en plus</button></p>'
+        ) % (
+            LEVEL_NAMES[kept],
+            " Avec cette limite, le texte copié ou tapé n’apparaît plus dans Données ni dans les exports."
+            if kept == "complete"
+            else "",
+        )
     gain = {"essential": "", **LEVEL_GAIN}
     chips = "".join(
         '<button type="button" class="wp-lvc%s" aria-pressed="%s" data-lv="%s" data-i="%d" data-name="%s" data-gain="%s"%s>%s</button>'

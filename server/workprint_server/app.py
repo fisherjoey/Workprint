@@ -262,8 +262,6 @@ def create_app(
     def _site_hosts(label: str) -> list[str]:
         """Les sites notés sous ce nom : domaine du catalogue, adresses (Complet) ou connexions (Détaillé)."""
         au = audit()
-        if au.level == "essential":
-            return []
         lab = Labeler(db.labels())
         hosts = [h for h, v in {**lab.catalog_domains, **lab.domains}.items() if v[0] == label]
         rows = db.query("SELECT DISTINCT app, url FROM focus WHERE url IS NOT NULL AND url != ''")
@@ -280,6 +278,8 @@ def create_app(
         return [h for h in seen_hosts if not au.is_excluded("", "", "https://%s/" % h)]
 
     def _site_icon(label: str) -> bytes | None:
+        if audit().level == "essential":  # avant la mémoire : une limite peut baisser le niveau sans passer par ici
+            return None
         if label not in icon_cache:
             hosts = _site_hosts(label)
             icon_cache[label] = site_icons(hosts) if hosts else None
@@ -477,6 +477,11 @@ def create_app(
             paused_until=0,
         )
 
+    def erase_above(level: str) -> None:
+        remove_shots(db.drop_above_level(level))
+        if level != "complete":
+            remove_shots(p.name for p in (data_dir() / "captures").glob("*.jpg"))
+
     @action("/api/level", "level")
     def api_level(d: dict):
         level = d.get("level")
@@ -485,9 +490,11 @@ def create_app(
         _check_ceiling(level)
         db.set_settings(level=level)
         if d.get("erase"):
-            remove_shots(db.drop_above_level(level))
-            if level != "complete":
-                remove_shots(p.name for p in (data_dir() / "captures").glob("*.jpg"))
+            erase_above(level)
+
+    @action("/api/erase-extra", "level", needs_body=False)
+    def api_erase_extra(d: dict):
+        erase_above(audit().level)  # le niveau du moment : une page ouverte avant ne peut pas le remonter
 
     @action("/api/settings", "settings")
     def api_settings(d: dict):

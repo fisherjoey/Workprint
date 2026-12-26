@@ -61,6 +61,7 @@
 .wp-blocked{color:#5F6470;background:#E6E7EB}
 .wp-cap{margin:12px 0 0;font-size:13px;color:#5F6470;line-height:1.45}
 .wp-cap button{padding:0;border:0;background:none;font:inherit;color:#B4232C;cursor:pointer;text-align:left}
+.wp-cap [data-act=stay]{color:#0A68DC}
 .wp-audit{display:flex;flex-direction:column}
 .wp-drows{display:flex;flex-direction:column;gap:10px;margin:14px 0 18px}
 .wp-drow{display:flex;align-items:center;gap:10px;cursor:pointer;padding:13px 16px;border-radius:16px;background:#F7F8FA;box-shadow:0 0 0 1px #E6E7EB}

@@ -156,11 +156,14 @@ class Database:
                 )
 
     def cap_level(self) -> bool:
-        """Baisse le niveau enregistré à la limite posée sur ce PC : la retirer ne le remontera pas tout seul."""
+        """Baisse le niveau enregistré à la limite posée sur ce PC : la retirer ne le remontera pas tout seul.
+
+        Une limite illisible réduit la collecte (voir Audit.level) sans toucher au niveau enregistré : une
+        faute de frappe corrigée ne doit pas coûter son choix à la personne."""
         with self._write_lock, self.conn() as c:
             row = c.execute("SELECT value FROM settings WHERE key='level'").fetchone()
-            top = max_level()[0]
-            if row is None or not above(json.loads(row["value"]), top):
+            top, readable = max_level()
+            if row is None or not readable or not above(json.loads(row["value"]), top):
                 return False
             c.execute("UPDATE settings SET value=? WHERE key='level'", (json.dumps(top),))
             return True

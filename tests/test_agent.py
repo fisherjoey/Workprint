@@ -986,6 +986,26 @@ def test_ceiling_set_during_a_complete_audit(make_agent, monkeypatch, tmp_path):
     assert agent.level() == "detailed"  # la limite retirée, rien ne remonte tout seul
 
 
+def test_unreadable_ceiling_during_an_audit(make_agent, monkeypatch, tmp_path):
+    """Faute de frappe dans la limite, puis corrigée : la mémoire est nettoyée, et le niveau choisi reprend."""
+    db = Database(tmp_path / "w.sqlite")
+    db.set_settings(**{**RUNNING, "level": "detailed"})
+    agent = make_agent(db)
+    agent.collector, agent.keyboard = Part(), Part()
+    for i, (ceiling, level) in enumerate(
+        [("detaille", "detailed"), ("detailles", "essential"), ("detaille", "detailed")]
+    ):
+        monkeypatch.setenv("WORKPRINT_NIVEAU_MAX", ceiling)
+        agent._apply_ceiling()
+        assert agent.level() == level
+        agent.emit(focus(t=T0 + 100 * i))
+        agent.flush()
+    title = "Suivi.xlsx - Excel"
+    assert [r["title"] for r in db.query("SELECT title FROM focus ORDER BY t0")] == [title, "", title]
+    assert agent.keyboard.rechecked == agent.collector.discarded == 1  # texte et sites en mémoire oubliés
+    assert db.settings()["level"] == "detailed"
+
+
 def test_session_rows_only_while_collecting(make_agent, monkeypatch):
     from workprint_agent import main
 
