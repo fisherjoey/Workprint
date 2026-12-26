@@ -525,7 +525,10 @@ def create_app(
         a = audit()
         if a.status != "running":
             raise HTTPException(409, "L’audit n’est pas en cours")
-        db.set_settings(**a.change_region(region))
+        changed = a.change_region(region)
+        if Audit.load({**a.settings, **changed}, a.now).status != "running":
+            raise HTTPException(400, "Avec « %s », il ne resterait aucun jour ouvré dans l’audit" % REGIONS[region])
+        db.set_settings(**changed)
 
     @action("/api/stop", "settings", needs_body=False)
     def api_stop(d: dict):

@@ -135,11 +135,19 @@ def test_start_page_offers_the_region_and_its_end_dates(tmp_path):
     assert 'data-d="5d" data-fin="Jour 5" data-end="mardi 7 juillet"' in page
 
 
+def test_scripts_send_the_chosen_region():
+    """Sans la région, /api/start prend la France sans rien dire."""
+    start, settings = ((STATIC / "js" / name).read_text(encoding="utf-8") for name in ("start.js", "settings.js"))
+    assert re.search(r"fetch\('/api/start',[^;]*JSON\.stringify\(\{[^}]*\bregion: region\.value\b", start)
+    assert "post('/api/region', { region: region.value })" in settings
+
+
 def test_settings_page_shows_the_region_during_the_audit_only(tmp_path):
     db = _db(tmp_path, **_running(date(2026, 7, 10)), region="CA-NL")
     page = _client(db, datetime(2026, 7, 13, 10)).get("/parametres").text
     assert '<option value="CA-NL" selected>Terre-Neuve-et-Labrador</option>' in page
     assert re.search(r'<label for="wp-fer"[^>]*>Jours fériés</label>', page) and '<select id="wp-fer"' in page
+    assert "à partir de demain" in page
     # « 1 mois » compte le 14 juillet, comme l'audit
     assert "&quot;1m&quot;: 21" in page
     db.set_settings(status="stopped", stopped_on="2026-07-13")

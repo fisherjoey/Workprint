@@ -282,9 +282,9 @@ class Audit:
         return audit_days(self.start, duration, self._is_workday) if self.start else []
 
     def change_region(self, region: str) -> dict:
-        """Réglages à écrire pour changer de région. Les jours passés gardent la leur : aucun jour mesuré ne
-        disparaît, aucun jour vide n'apparaît. Aujourd'hui aussi, s'il est déjà dans l'audit."""
-        since = (self.today + timedelta(1 if self.today in self._days else 0)).isoformat()
+        """Réglages à écrire pour changer de région à partir de demain. Aujourd'hui et les jours passés gardent
+        la leur : aucun jour mesuré ne disparaît, aucun jour vide n'apparaît, et la collecte ne se lance pas."""
+        since = (self.today + timedelta(1)).isoformat()
         past = list(self.settings["past_regions"])
         if not past or past[-1][0] < since:  # rechangée le même jour : seule la dernière compte
             past.append([since, self.settings["region"]])

@@ -341,7 +341,7 @@ def settings_page(ctx: Ctx) -> str:
         (
             '<div style="padding:4px 0 14px;border-top:1px solid #E6E7EB"><div class="wp-fer"><label for="wp-fer">Jours fériés</label>'
             '<select id="wp-fer" class="wp-sel" autocomplete="off" aria-describedby="wp-ferd">%s</select></div>'
-            '<span id="wp-ferd" style="display:block;font-size:13px;color:#5F6470;margin-top:6px">Ils ne comptent pas dans l’audit. Un changement ne touche pas aux jours passés.</span></div>'
+            '<span id="wp-ferd" style="display:block;font-size:13px;color:#5F6470;margin-top:6px">Ils ne comptent pas dans l’audit. Un changement s’applique à partir de demain.</span></div>'
         )
         % _region_options(au["region"])
         if au.status == "running"

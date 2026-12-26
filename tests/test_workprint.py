@@ -235,9 +235,9 @@ def test_audit_and_pauses_follow_the_chosen_region(tmp_path):
         ("FR", "CA-ON", "2026-07-10", "2026-07-15", "07-10 07-13 07-15 07-16 07-17"),
         # le 14 juillet, déjà mesuré, n'en sort pas
         ("CA-ON", "FR", "2026-07-10", "2026-07-15", "07-10 07-13 07-14 07-15 07-16"),
-        # changé le jour même : aujourd'hui entre dans l'audit…
-        ("FR", "CA-ON", "2026-07-10", "2026-07-14", "07-10 07-13 07-14 07-15 07-16"),
-        # … ou y reste, puisqu'il est déjà en partie mesuré
+        # changé le jour même : aujourd'hui, férié, n'entre pas dans l'audit…
+        ("FR", "CA-ON", "2026-07-10", "2026-07-14", "07-10 07-13 07-15 07-16 07-17"),
+        # … et déjà en partie mesuré, il y reste
         ("CA-ON", "FR", "2026-07-10", "2026-07-14", "07-10 07-13 07-14 07-15 07-16"),
         # changé un dimanche : le vendredi 1er mai reste un jour non mesuré
         ("FR", "CA-ON", "2026-04-30", "2026-05-03", "04-30 05-04 05-05 05-06 05-07"),
@@ -263,13 +263,28 @@ def test_changing_the_region_never_touches_past_days(tmp_path, before, after, st
     assert len(longer) == 10 and longer[:5] == new.days
 
 
-def test_changing_the_region_twice_goes_back_to_the_same_days(tmp_path):
-    now = datetime(2026, 7, 15, 10)
+@pytest.mark.parametrize("day", [14, 15])  # férié en France, puis jour ouvré
+def test_changing_the_region_twice_goes_back_to_the_same_days(tmp_path, day):
+    now = datetime(2026, 7, day, 10)
     db, c = _api(tmp_path, now, status="running", start="2026-07-10", duration="6m")
-    before = Audit.load(db.settings(), now).days
+    before = Audit.load(db.settings(), now)
     for region in ("CA-QC", "CA-ON", "FR"):
         assert c.post("/api/region", headers=POST, json={"region": region}).status_code == 200
-    assert Audit.load(db.settings(), now).days == before
+        # passer d'une région à l'autre ne lance ni n'arrête la collecte
+        assert Audit.load(db.settings(), now).collecting() == before.collecting() == (day == 15)
+    assert Audit.load(db.settings(), now).days == before.days
+
+
+def test_changing_the_region_cannot_end_the_audit(tmp_path):
+    # samedi 12 juillet 2025 : il ne reste que le lundi 14, férié en France
+    now = datetime(2025, 7, 12, 10)
+    db, c = _api(tmp_path, now, status="running", start="2025-06-15", duration="1m", region="CA-ON")
+    before = db.settings()
+    r = c.post("/api/region", headers=POST, json={"region": "FR"})
+    assert r.status_code == 400
+    assert r.json()["detail"] == "Avec « France », il ne resterait aucun jour ouvré dans l’audit"
+    assert db.settings() == before
+    assert c.post("/api/region", headers=POST, json={"region": "CA-QC"}).status_code == 200
 
 
 def test_region_is_checked_and_fixed_once_the_audit_is_over(tmp_path):
@@ -487,6 +502,14 @@ def test_stopping_before_the_first_day_goes_back_to_setup(tmp_path):
 def test_duration_cannot_be_shorter_than_what_was_measured(tmp_path):
     db, c = _api(tmp_path, datetime(2026, 6, 10, 10), status="running", start="2026-06-01", duration="10d")
     assert c.post("/api/duration", headers=POST, json={"duration": "5d"}).status_code == 400
+    assert c.post("/api/duration", headers=POST, json={"duration": "1m"}).status_code == 200
+
+
+def test_duration_counts_the_days_of_the_chosen_region(tmp_path):
+    # les 23 jours du mois sont mesurés : les 8, 14 et 25 mai ne sont fériés qu'en France
+    now = datetime(2026, 6, 3, 10)
+    db, c = _api(tmp_path, now, status="running", start="2026-05-04", duration="6m", region="CA-NL")
+    assert Audit.load(db.settings(), now).day_index == 23
     assert c.post("/api/duration", headers=POST, json={"duration": "1m"}).status_code == 200
 
 
