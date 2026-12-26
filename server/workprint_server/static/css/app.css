@@ -66,6 +66,9 @@
 
 .wp-when b{font-weight:500}
 .wp-when span{display:block;margin-top:6px;font-size:13px;color:#5F6470}
+.wp-fer{display:flex;align-items:center;justify-content:space-between;gap:12px;margin-top:10px;font-size:14.5px;white-space:nowrap}
+.wp-sel{font:inherit;font-size:13.5px;color:inherit;min-width:0;padding:6px 10px;border-radius:10px;border:1px solid #DADBE0;background:#fff;cursor:pointer}
+.wp-sel:focus-visible{outline:2px solid #0A68DC;outline-offset:2px}
 .wp-lvc{flex:1;text-align:center;padding:8px 0;border:0;border-radius:999px;font:inherit;font-size:13.5px;cursor:pointer;background:#fff;color:#121216;box-shadow:0 0 0 1px #DADBE0}
 .wp-lvc.on{color:#0A68DC;box-shadow:0 0 0 1.5px #0A68DC;font-weight:500}
 .wp-ok{position:relative}

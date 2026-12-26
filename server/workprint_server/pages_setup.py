@@ -4,9 +4,10 @@ from __future__ import annotations
 
 import json
 from datetime import date
+from functools import partial
 
 from . import icons_svg as S
-from .config import DURATIONS, LEVELS_ORDER, audit_days, pause_label
+from .config import DURATIONS, LEVELS_ORDER, REGIONS, audit_days, is_workday, pause_label
 from .labeling import Labeler
 from .pages import Ctx, hourly_cost
 from .ui import JOURS, LEVEL_GAIN, LEVELS, MASKED, NB, day_long, day_month, day_num, esc, ic, num, page, plural
@@ -67,6 +68,16 @@ def _never(texts) -> str:
     )
 
 
+def _region_options(current: str, data: dict[str, str] | None = None) -> str:
+    """Choix des jours fériés : la France, puis les provinces du Canada. `data` ajoute un attribut par région."""
+    options = [
+        '<option value="%s"%s%s>%s</option>'
+        % (key, " selected" if key == current else "", (data or {}).get(key, ""), esc(name))
+        for key, name in REGIONS.items()
+    ]
+    return '%s<optgroup label="Canada">%s</optgroup>' % (options[0], "".join(options[1:]))
+
+
 def start_page(ctx: Ctx) -> str:
     lv = LEVELS_ORDER.index(ctx.settings.get("level") or "detailed")
     cards = "".join(
@@ -97,9 +108,20 @@ def start_page(ctx: Ctx) -> str:
     sel = next((c for c in DUR_CHIPS if c[0] == dur_key), DUR_CHIPS[1])
     first = first_day(ctx)
     day1 = "aujourd’hui" if first == ctx.today else "%s %s" % (JOURS[first.weekday()], day_num(first))
+    region = ctx.audit["region"]
+    # dernier jour selon la région et la durée
+    ends = {r: {k: audit_days(first, k, partial(is_workday, region=r))[-1] for k in DURATIONS} for r in REGIONS}
+    regions = _region_options(
+        region,
+        {
+            r: ' data-ends="%s"'
+            % esc(json.dumps({k: [day_long(d), day_month(d)] for k, d in by.items()}, ensure_ascii=False))
+            for r, by in ends.items()
+        },
+    )
     rows = []
     for k, label, _big, _unit, fin in DUR_CHIPS:
-        last = audit_days(first, k)[-1]
+        last = ends[region][k]
         on = k == sel[0]
         rows.append(
             '<div role="radio" aria-checked="%s" tabindex="%d" class="wp-drow wp-dur%s" data-d="%s" data-fin="%s" data-end="%s">'
@@ -116,7 +138,7 @@ def start_page(ctx: Ctx) -> str:
                 esc(day_month(last)),
             )
         )
-    sel_end = day_long(audit_days(first, sel[0])[-1])
+    sel_end = day_long(ends[region][sel[0]])
     body = (
         '<div class="cc"><h1 class="ld">Combien de temps <mark>perds</mark>-tu chaque jour%s?</h1></div>'
         '<div class="bl wp-hero">%s<div class="nw" style="left:10%%;top:52%%"></div><span class="pt" style="left:10%%;top:52%%"></span><span class="pl b s" style="left:10%%;top:44%%">Jour 1 · %s</span>'
@@ -127,7 +149,8 @@ def start_page(ctx: Ctx) -> str:
         '<ul class="wp-list" style="display:flex;flex-wrap:wrap;gap:10px 22px;margin-top:16px;padding-top:14px;border-top:1px solid #E6E7EB">%s</ul></div>'
         '<div class="sc wp-audit"><h2 class="t hx" id="wp-dur">Durée de l’audit</h2>'
         '<div role="radiogroup" aria-labelledby="wp-dur" class="wp-drows">%s</div>'
-        '<div class="wp-when">Dès que tu lances l’audit, jusqu’au <b class="wp-end">%s</b><span>Ensuite, les week-ends et jours fériés ne comptent pas.</span></div></div></section>'
+        '<div class="wp-when">Dès que tu lances l’audit, jusqu’au <b class="wp-end">%s</b><span>Ensuite, les week-ends et jours fériés ne comptent pas.</span>'
+        '<label class="wp-fer">Jours fériés<select class="wp-sel" autocomplete="off">%s</select></label></div></div></section>'
         '<div style="display:flex;flex-direction:column;align-items:center;gap:18px;margin-top:40px"><label class="wp-ok" style="display:flex;align-items:center;gap:12px;font-size:14.5px;cursor:pointer;user-select:none">'
         '<input type="checkbox" class="wp-okc"><span class="box" aria-hidden="true" style="display:grid;place-items:center;width:22px;height:22px;border-radius:6px"><span class="tick" style="line-height:0">%s</span></span>'
         "J’ai compris ce qui est noté, et tout reste sur cet ordinateur.</label>"
@@ -143,6 +166,7 @@ def start_page(ctx: Ctx) -> str:
         never,
         "".join(rows),
         esc(sel_end),
+        regions,
         S.TICK,
     )
     return page("Démarrage", "setup", "start", body, script="start", show_tabs=False)
@@ -234,7 +258,7 @@ def _frise(ctx: Ctx, days: list[date], upcoming: bool, finished: bool) -> str:
 
 
 def _pause_label(ctx: Ctx) -> str:
-    return pause_label(ctx.today)
+    return pause_label(ctx.today, ctx.audit["region"])
 
 
 def settings_page(ctx: Ctx) -> str:
@@ -258,8 +282,7 @@ def settings_page(ctx: Ctx) -> str:
     frise = _frise(ctx, days, upcoming, finished)
     paused = au.paused()
     # la durée ne peut pas devenir plus courte que les jours déjà commencés
-    start = au.start
-    lens = {k: len(audit_days(start, k)) for k in DURATIONS} if start else {}
+    lens = {k: len(au.days_for(k)) for k in DURATIONS} if au.start else {}
     if paused:
         pause = '<button type="button" class="bt wp-ib" data-act="resume">%sReprendre</button>' % S.PLAY
     elif upcoming:
@@ -314,12 +337,22 @@ def settings_page(ctx: Ctx) -> str:
         else "Supprime les relevés 30 jours après la fin de l’audit."
     )
     on = bool(ctx.settings.get("erase_at_end", True))
+    holidays = (
+        (
+            '<div style="padding:4px 0 14px;border-top:1px solid #E6E7EB"><div class="wp-fer"><label for="wp-fer">Jours fériés</label>'
+            '<select id="wp-fer" class="wp-sel" autocomplete="off" aria-describedby="wp-ferd">%s</select></div>'
+            '<span id="wp-ferd" style="display:block;font-size:13px;color:#5F6470;margin-top:6px">Ils ne comptent pas dans l’audit. Un changement ne touche pas aux jours passés.</span></div>'
+        )
+        % _region_options(au["region"])
+        if au.status == "running"
+        else ""
+    )
     c2 = (
         '<div class="sc"><h2 class="t hx">Options</h2><div style="margin-top:12px"><div style="display:flex;justify-content:space-between;align-items:center;gap:16px;padding:14px 0;border-top:1px solid #E6E7EB">'
         '<span><span id="wp-erl" style="display:block;font-size:14.5px">Effacer à la fin</span><span id="wp-erd" style="display:block;font-size:13px;color:#5F6470;margin-top:3px">%s</span></span>'
-        '<span class="tg%s wp-toggle" role="switch" tabindex="0" aria-checked="%s" aria-labelledby="wp-erl" aria-describedby="wp-erd" data-key="erase_at_end"></span></div></div>'
+        '<span class="tg%s wp-toggle" role="switch" tabindex="0" aria-checked="%s" aria-labelledby="wp-erl" aria-describedby="wp-erd" data-key="erase_at_end"></span></div>%s</div>'
         '<p class="wp-msg" role="alert" hidden></p></div>'
-    ) % (erase_txt, " on" if on else "", "true" if on else "false")
+    ) % (erase_txt, " on" if on else "", "true" if on else "false", holidays)
     cost = hourly_cost(ctx.settings)
     show_eur = bool(ctx.settings.get("show_euros", True))
     shown_cost = num(cost).replace(NB, "")

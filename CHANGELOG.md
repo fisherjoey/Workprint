@@ -9,6 +9,8 @@
 - Passage type : la frappe apparaît à sa place (coller dans Claude, taper le prompt, puis recopier la
   réponse), et non toujours à la fin.
 - « Tapé à la main » ne montre plus un outil à « 0 min ».
+- Jours fériés au choix, sur l'écran de démarrage et dans Paramètres : la France (par défaut), ou une
+  province ou un territoire du Canada. En changer pendant l'audit ne touche pas aux jours passés.
 
 ## 2.0.0 (2026-12-20)
 

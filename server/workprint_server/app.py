@@ -32,8 +32,8 @@ from .config import (
     DURATIONS,
     INVISIBLE,
     LEVELS_ORDER,
+    REGIONS,
     Audit,
-    audit_days,
     data_dir,
     normalize,
     pause_end,
@@ -447,9 +447,10 @@ def create_app(
     def api_start(d: dict):
         level = d.get("level", "detailed")
         duration = d.get("duration", "10d")
-        if not isinstance(level, str) or not isinstance(duration, str):
+        region = d.get("region", "FR")
+        if not isinstance(level, str) or not isinstance(duration, str) or not isinstance(region, str):
             raise HTTPException(400, "Réglage inconnu")
-        if level not in LEVELS_ORDER or duration not in DURATIONS:
+        if level not in LEVELS_ORDER or duration not in DURATIONS or region not in REGIONS:
             raise HTTPException(400, "Réglage inconnu")
         a = audit()
         if a.status != "setup":
@@ -460,6 +461,8 @@ def create_app(
             status="running",
             level=level,
             duration=duration,
+            region=region,
+            past_regions=[],
             hourly_cost=cost,
             start=t.date().isoformat(),
             started_at=t.timestamp(),
@@ -495,7 +498,7 @@ def create_app(
         if a.status != "running":
             raise HTTPException(409, "L’audit n’est pas en cours")
         minutes = _int(d.get("minutes", 60), 60, -1, 24 * 60)  # -1 : jusqu'à « Reprendre »
-        until = pause_end(now or datetime.now(), minutes, int(a["day_start_hour"]))
+        until = pause_end(now or datetime.now(), minutes, int(a["day_start_hour"]), a["region"])
         db.set_settings(paused_until=until.timestamp())
 
     @action("/api/resume", "settings", needs_body=False)
@@ -510,9 +513,19 @@ def create_app(
         a = audit()
         if a.status != "running":
             raise HTTPException(409, "L’audit n’est pas en cours")
-        if a.start and len(audit_days(a.start, duration)) < a.day_index:
+        if a.start and len(a.days_for(duration)) < a.day_index:
             raise HTTPException(400, "Cette durée est plus courte que les jours déjà mesurés")
         db.set_settings(duration=duration)
+
+    @action("/api/region", "settings")
+    def api_region(d: dict):
+        region = d.get("region")
+        if not isinstance(region, str) or region not in REGIONS:
+            raise HTTPException(400, "Région inconnue")
+        a = audit()
+        if a.status != "running":
+            raise HTTPException(409, "L’audit n’est pas en cours")
+        db.set_settings(**a.change_region(region))
 
     @action("/api/stop", "settings", needs_body=False)
     def api_stop(d: dict):

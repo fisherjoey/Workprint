@@ -111,6 +111,15 @@
     t.addEventListener('click', flip);
     t.addEventListener('keydown', function (e) { if (e.key === ' ' || e.key === 'Enter') { e.preventDefault(); flip(); } });
   });
+  var region = document.getElementById('wp-fer'), applied = region && region.value;
+  if (region) {
+    // au clavier, chaque flèche choisit une région et recharge la page : le menu garde le focus
+    if (sessionStorage.getItem('wp-fer')) { sessionStorage.removeItem('wp-fer'); region.focus(); }
+    region.addEventListener('change', function () {
+      post('/api/region', { region: region.value }).then(function () { sessionStorage.setItem('wp-fer', '1'); reload(); },
+        function (e) { region.value = applied; note(region, message(e)); });
+    });
+  }
   var cost = document.querySelector('.wp-costin');
   if (cost) {
     var saved = cost.value;

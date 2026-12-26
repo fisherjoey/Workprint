@@ -209,7 +209,7 @@ class Ctx:
             if until >= PAUSE_FOREVER:
                 return '<div class="wp-banner">Audit en pause jusqu’à ce que tu reprennes. Rien n’est noté en ce moment.</div>'
             return '<div class="wp-banner">Audit en pause jusqu’à %s. Rien n’est noté en ce moment.</div>' % (
-                pause_end(until, self.today, self.h0)
+                pause_end(until, self.today, self.h0, self.audit["region"])
             )
         if self.audit.status == "finished":
             return (
@@ -219,14 +219,14 @@ class Ctx:
         return ""
 
 
-def pause_end(until: datetime, today: date, h0: int) -> str:
+def pause_end(until: datetime, today: date, h0: int, region: str) -> str:
     """« 9 h 05 », « demain, 8 h » ou « lundi 21 décembre, 8 h »."""
     if until.date() == today:
         return clock(until)
     day, at = until.date(), clock(until)
     if (until.hour, until.minute) <= (h0, 0):
         # avant le début de la journée de travail : rien n'est noté avant le prochain jour ouvré, à h0
-        day, at = next_workday(day), ("minuit" if h0 == 0 else "%d%sh" % (h0, NB))
+        day, at = next_workday(day, region), ("minuit" if h0 == 0 else "%d%sh" % (h0, NB))
     when = "demain" if day == today + timedelta(1) else day_long(day)
     return "%s, %s" % (when, at)
 

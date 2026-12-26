@@ -83,7 +83,7 @@ enregistrés masqués (`[IBAN]`, `[CARTE]`, `[N° SÉCU]`), jamais en clair. Voi
 - **Vue d'ensemble** : les trajets qui coûtent le plus de temps, les outils en cause, ce qui revient
   à date fixe.
 - **Données** : rapport résumé ou complet (à imprimer en PDF), données brutes en CSV ou JSON.
-- **Paramètres** : pause, durée, niveau, logiciels et sites exclus, coût horaire, effacement.
+- **Paramètres** : pause, durée, niveau, jours fériés, logiciels et sites exclus, coût horaire, effacement.
 
 <p align="center">
   <img src="docs/screenshots/jour-par-jour.png" width="420" alt="Jour par jour : une carte par jour, ce que ça coûte par an, le jour le plus lourd">

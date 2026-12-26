@@ -844,7 +844,7 @@ class Agent:
         threading.Thread(target=work, name="tray-action", daemon=True).start()
 
     def pause(self, minutes: int) -> None:
-        until = pause_end(datetime.now(), minutes, int(self.audit["day_start_hour"]))
+        until = pause_end(datetime.now(), minutes, int(self.audit["day_start_hour"]), self.audit["region"])
         self.db.set_settings(paused_until=until.timestamp())
         self.reload()
 
@@ -852,9 +852,8 @@ class Agent:
         self.db.set_settings(paused_until=0)
         self.reload()
 
-    @staticmethod
-    def pause_item_text() -> str:
-        label = pause_label(date.today())  # « Jusqu’à demain », « Jusqu’à lundi »
+    def pause_item_text(self) -> str:
+        label = pause_label(date.today(), self.audit["region"])  # « Jusqu’à demain », « Jusqu’à lundi »
         return "Pause " + label[:1].lower() + label[1:]
 
     def _on_end_session(self, wparam, lparam) -> int:

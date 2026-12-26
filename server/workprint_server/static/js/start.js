@@ -35,6 +35,17 @@
     document.querySelector('.wp-end').textContent = c.dataset.end;
     document.querySelector('.wp-fin').textContent = c.dataset.fin;
   });
+  // une autre région a d'autres jours fériés : les dates de fin changent
+  var region = document.querySelector('.wp-fer select');
+  region.addEventListener('change', function () {
+    var ends = JSON.parse(region.selectedOptions[0].dataset.ends);
+    durs.forEach(function (c) {
+      var end = ends[c.dataset.d];
+      c.dataset.end = end[0];
+      c.querySelector('.wp-to').textContent = 'jusqu’au ' + end[1];
+    });
+    document.querySelector('.wp-end').textContent = ends[duration][0];
+  });
   var ok = document.querySelector('.wp-okc'), go = document.querySelector('.wp-go');
   var why = document.querySelector('.wp-why'), msg = document.querySelector('.wp-msg');
   function sync() {
@@ -49,7 +60,7 @@
     if (!ok.checked) return;
     go.disabled = true; msg.hidden = true;
     fetch('/api/start', { method: 'POST', headers: { 'Content-Type': 'application/json' }, credentials: 'same-origin',
-      body: JSON.stringify({ level: level, duration: duration }) })
+      body: JSON.stringify({ level: level, duration: duration, region: region.value }) })
       .then(function (r) {
         if (r.ok) { window.location.href = '/'; return; }
         return r.json().catch(function () { return {}; }).then(function (j) {

@@ -4,7 +4,7 @@ import sqlite3
 import sys
 import threading
 import time
-from datetime import date, datetime
+from datetime import date, datetime, timedelta
 from pathlib import Path
 
 import pytest
@@ -17,7 +17,14 @@ from workprint_agent import privacy  # noqa: E402
 from workprint_server import analytics  # noqa: E402
 from workprint_server import db as dbmod  # noqa: E402
 from workprint_server.app import create_app  # noqa: E402
-from workprint_server.config import DEFAULTS, Audit, audit_days  # noqa: E402
+from workprint_server.config import (  # noqa: E402
+    DEFAULTS,
+    REGIONS,
+    Audit,
+    audit_days,
+    is_workday,
+    pause_label,
+)
 from workprint_server.db import Database  # noqa: E402
 from workprint_server.demo import NOW, seed  # noqa: E402
 from workprint_server.mask import mask  # noqa: E402
@@ -132,6 +139,152 @@ def test_excluded_apps_and_sites():
 def test_audit_days_skip_weekends_and_holidays():
     days = audit_days(date(2026, 4, 30), "5d")  # 1er mai férié, puis week-end
     assert days == [date(2026, 4, 30), date(2026, 5, 4), date(2026, 5, 5), date(2026, 5, 6), date(2026, 5, 7)]
+
+
+# -- jours fériés par région -------------------------------------------------------------------
+def _closed(region: str, year: int) -> str:
+    """Les jours de semaine non travaillés d'une année : « 01-01 04-03 … »."""
+    days = (date(year, 1, 1) + timedelta(i) for i in range(366))
+    return " ".join(f"{d:%m-%d}" for d in days if d.year == year and d.weekday() < 5 and not is_workday(d, region))
+
+
+@pytest.mark.parametrize(
+    ("region", "closed"),
+    [
+        ("FR", "01-01 04-06 05-01 05-08 05-14 05-25 07-14 11-11 12-25"),
+        ("CA-AB", "01-01 02-16 04-03 05-18 07-01 09-07 10-12 11-11 12-25"),
+        ("CA-BC", "01-01 02-16 04-03 05-18 07-01 08-03 09-07 09-30 10-12 11-11 12-25"),
+        ("CA-MB", "01-01 02-16 04-03 05-18 07-01 09-07 09-30 10-12 11-11 12-25"),
+        ("CA-NB", "01-01 02-16 04-03 07-01 08-03 09-07 11-11 12-25"),
+        ("CA-NL", "01-01 04-03 07-01 09-07 11-11 12-25"),
+        ("CA-NS", "01-01 02-16 04-03 07-01 09-07 11-11 12-25"),
+        ("CA-NT", "01-01 04-03 05-18 06-22 07-01 08-03 09-07 09-30 10-12 11-11 12-25"),
+        ("CA-NU", "01-01 04-03 05-18 07-01 07-09 08-03 09-07 09-30 10-12 11-11 12-25"),
+        ("CA-ON", "01-01 02-16 04-03 05-18 07-01 09-07 10-12 12-25 12-28"),
+        ("CA-PE", "01-01 02-16 04-03 07-01 09-07 09-30 11-11 12-25"),
+        ("CA-QC", "01-01 04-03 05-18 06-24 07-01 09-07 10-12 12-25"),
+        ("CA-SK", "01-01 02-16 04-03 05-18 07-01 08-03 09-07 10-12 11-11 12-25"),
+        ("CA-YT", "01-01 04-03 05-18 06-22 07-01 08-17 09-07 09-30 10-12 11-11 12-25"),
+    ],
+)
+def test_holidays_of_2026_in_every_region(region, closed):
+    assert _closed(region, 2026) == closed
+
+
+def test_every_region_is_covered_and_moving_days_follow_the_year():
+    assert len(REGIONS) == 14 and next(iter(REGIONS)) == "FR" == DEFAULTS["region"]
+    # dates publiées par l'Alberta pour 2027 et 2028 (en 2028, le 1er janvier et le 1er juillet sont des samedis)
+    assert _closed("CA-AB", 2027) == "01-01 02-15 03-26 05-24 07-01 09-06 10-11 11-11"
+    assert _closed("CA-AB", 2028) == "02-21 04-14 05-22 09-04 10-09 12-25"
+
+
+@pytest.mark.parametrize(
+    ("region", "year", "month", "closed"),
+    [
+        ("CA-ON", 2027, 12, "12-27 12-28"),  # Noël un samedi, le 26 un dimanche : lundi et mardi
+        ("CA-ON", 2033, 12, "12-26 12-27"),  # Noël un dimanche : lundi, et le 26 passe au mardi
+        ("CA-BC", 2028, 1, "01-03"),
+        ("CA-QC", 2029, 6, "06-25"),  # la Saint-Jean un dimanche
+        ("CA-SK", 2028, 1, ""),  # Saskatchewan : jamais reporté du samedi
+        ("CA-SK", 2029, 11, "11-12"),  # mais reporté du dimanche
+        ("CA-AB", 2029, 7, "07-02"),  # Alberta : seul le 1er juillet passe du dimanche au lundi
+        ("CA-AB", 2029, 11, ""),
+        ("CA-NS", 2029, 11, ""),  # le 11 novembre y dépend d'une loi à part, sans report
+        ("CA-MB", 2029, 11, ""),
+        ("CA-NB", 2029, 11, "11-12"),
+    ],
+)
+def test_holiday_on_a_weekend(region, year, month, closed):
+    assert " ".join(d for d in _closed(region, year).split() if d.startswith("%02d" % month)) == closed
+
+
+def test_audit_from_an_older_version_keeps_the_french_holidays(tmp_path):
+    db = Database(tmp_path / "w.sqlite")
+    db.set_settings(  # tout ce qu'écrivait « Lancer l'audit » avant le choix de la région
+        status="running",
+        level="detailed",
+        duration="5d",
+        hourly_cost=35,
+        start="2026-07-10",
+        started_at=datetime(2026, 7, 10, 9).timestamp(),
+        stopped_on=None,
+        stopped_at=None,
+        paused_until=0,
+    )
+    assert [d.day for d in Audit.load(db.settings(), datetime(2026, 7, 15, 9)).days] == [10, 13, 15, 16, 17]
+
+
+def test_audit_and_pauses_follow_the_chosen_region(tmp_path):
+    base = {"status": "running", "start": "2026-06-30", "duration": "5d", "region": "CA-ON"}
+    assert [d.day for d in Audit.load(base, datetime(2026, 7, 2, 9)).days] == [30, 2, 3, 6, 7]
+    assert pause_label(date(2026, 6, 30)) == "Jusqu’à demain"
+    assert pause_label(date(2026, 6, 30), "CA-ON") == "Jusqu’à jeudi"
+    db, c = _api(tmp_path, datetime(2026, 6, 30, 15), **base)
+    assert 'data-long="Jusqu’à jeudi"' in c.get("/parametres").text
+    assert c.post("/api/pause", headers=POST, json={"minutes": 0}).status_code == 200
+    assert datetime.fromtimestamp(db.settings()["paused_until"]) == datetime(2026, 7, 2)
+    assert "en pause jusqu’à jeudi 2 juillet" in c.get("/").text
+    db.set_settings(paused_until=datetime(2026, 7, 1).timestamp())  # minuit, un jour férié : rien avant le lendemain
+    assert "en pause jusqu’à jeudi 2 juillet" in c.get("/").text
+
+
+@pytest.mark.parametrize(
+    ("before", "after", "start", "today", "days"),
+    [
+        # le 14 juillet, passé, ne revient pas dans l'audit comme un jour vide
+        ("FR", "CA-ON", "2026-07-10", "2026-07-15", "07-10 07-13 07-15 07-16 07-17"),
+        # le 14 juillet, déjà mesuré, n'en sort pas
+        ("CA-ON", "FR", "2026-07-10", "2026-07-15", "07-10 07-13 07-14 07-15 07-16"),
+        # changé le jour même : aujourd'hui entre dans l'audit…
+        ("FR", "CA-ON", "2026-07-10", "2026-07-14", "07-10 07-13 07-14 07-15 07-16"),
+        # … ou y reste, puisqu'il est déjà en partie mesuré
+        ("CA-ON", "FR", "2026-07-10", "2026-07-14", "07-10 07-13 07-14 07-15 07-16"),
+        # changé un dimanche : le vendredi 1er mai reste un jour non mesuré
+        ("FR", "CA-ON", "2026-04-30", "2026-05-03", "04-30 05-04 05-05 05-06 05-07"),
+        # le dernier jour : l'audit ne se termine pas la veille
+        ("FR", "CA-ON", "2026-07-10", "2026-07-17", "07-10 07-13 07-15 07-16 07-17"),
+        # avant un férié à venir : il compte, et la fin est repoussée d'autant
+        ("FR", "CA-ON", "2026-06-29", "2026-06-30", "06-29 06-30 07-02 07-03 07-06"),
+    ],
+)
+def test_changing_the_region_never_touches_past_days(tmp_path, before, after, start, today, days):
+    now = datetime.fromisoformat(today + "T10:00")
+    db, c = _api(tmp_path, now, status="running", start=start, duration="5d", region=before)
+    old = Audit.load(db.settings(), now)
+    assert c.post("/api/region", headers=POST, json={"region": after}).status_code == 200
+    new = Audit.load(db.settings(), now)
+    assert new["region"] == after and new.status == "running"
+    assert " ".join(f"{d:%m-%d}" for d in new.days) == days
+    assert [d for d in new.days if d < now.date()] == [d for d in old.days if d < now.date()]
+    assert new.record_window()[0] == old.record_window()[0]
+    # la durée, changée ensuite, garde aussi ces jours-là
+    assert c.post("/api/duration", headers=POST, json={"duration": "10d"}).status_code == 200
+    longer = Audit.load(db.settings(), now).days
+    assert len(longer) == 10 and longer[:5] == new.days
+
+
+def test_changing_the_region_twice_goes_back_to_the_same_days(tmp_path):
+    now = datetime(2026, 7, 15, 10)
+    db, c = _api(tmp_path, now, status="running", start="2026-07-10", duration="6m")
+    before = Audit.load(db.settings(), now).days
+    for region in ("CA-QC", "CA-ON", "FR"):
+        assert c.post("/api/region", headers=POST, json={"region": region}).status_code == 200
+    assert Audit.load(db.settings(), now).days == before
+
+
+def test_region_is_checked_and_fixed_once_the_audit_is_over(tmp_path):
+    db, c = _api(tmp_path, datetime(2026, 7, 14, 10))
+    for bad in ("CA-XX", "", None, ["FR"]):
+        assert c.post("/api/start", headers=POST, json={"region": bad}).status_code == 400, bad
+    assert c.post("/api/region", headers=POST, json={"region": "CA-ON"}).status_code == 409  # rien n'est lancé
+    db.set_settings(past_regions=[["2026-07-14", "CA-ON"]])  # reste d'un audit annulé
+    assert c.post("/api/start", headers=POST, json={"region": "CA-QC", "duration": "5d"}).status_code == 200
+    assert db.settings()["region"] == "CA-QC" and db.settings()["past_regions"] == []
+    assert c.post("/api/region", headers=POST, json={"region": "CA-XX"}).status_code == 400
+    assert c.post("/api/region", headers=POST, json={"region": ["FR"]}).status_code == 400
+    assert c.post("/api/stop", headers=POST, json={}).status_code == 200
+    assert c.post("/api/region", headers=POST, json={"region": "FR"}).status_code == 409
+    assert db.settings()["region"] == "CA-QC"
 
 
 def test_audit_status_pause_and_stop():

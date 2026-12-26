@@ -132,7 +132,7 @@ div:has(>.wp-dur){flex-wrap:wrap;row-gap:8px}
   .zq-cr{grid-template-columns:86px minmax(0,1fr);padding:12px 14px}
   .zq-cr>:nth-child(2),.zq-cr>:nth-child(4){display:none!important}
   .zq-tb{height:150px}.zq-tb .zq-tb{height:100%}.zq-tb .zq-tb>*{transform:scale(.72)}
-  .wp-text,.cp .wp-num{font-size:16px}
+  .wp-text,.wp-sel,.cp .wp-num{font-size:16px}
   /* Jour par jour : une carte par ligne */
   .dg{grid-template-columns:repeat(2,minmax(0,1fr))!important}
   .dy.fu{display:none}

@@ -68,6 +68,8 @@ un site exclu, il n'y a pas d'icône.
   comptent pas. Puis la collecte s'arrête seule, à minuit après le dernier jour. Les jours de
   l'audit, la collecte tourne sur 24 h. Rien n'est écrit avant le clic, pendant une pause, après la
   fin ou après un arrêt, même ce que Workprint avait encore en mémoire.
+- Les jours fériés sont ceux de France, ou d'une province ou d'un territoire du Canada. C'est un
+  réglage que la personne choisit : Workprint ne le déduit ni de l'adresse du PC ni de sa position.
 - La pause se prend depuis l'icône ou Paramètres : 15 minutes (Paramètres), 1 heure, jusqu'à demain
   (reprise à minuit, au prochain jour de l'audit) ou jusqu'à ce que tu cliques sur « Reprendre ».
 - On exclut un logiciel ou un site en le cochant parmi ceux déjà vus sur le PC (un nom jamais vu

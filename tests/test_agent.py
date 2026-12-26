@@ -1103,6 +1103,31 @@ def test_status_texts_are_in_french(make_agent):
     assert agent.pause_item_text().startswith("Pause jusqu’à ")
 
 
+def test_tray_pause_follows_the_region(make_agent, monkeypatch):
+    from workprint_agent import main
+
+    class Day(date):
+        @classmethod
+        def today(cls):
+            return cls(2026, 6, 30)
+
+    class Now(datetime):
+        @classmethod
+        def now(cls, tz=None):
+            return cls(2026, 6, 30, 15)
+
+    monkeypatch.setattr(main, "date", Day)
+    monkeypatch.setattr(main, "datetime", Now)
+    agent = make_agent()
+    assert agent.pause_item_text() == "Pause jusqu’à demain"
+    agent.audit = Audit.load({**RUNNING, "region": "CA-ON"}, datetime(2026, 6, 30, 15))
+    assert agent.pause_item_text() == "Pause jusqu’à jeudi"  # le 1er juillet est férié au Canada
+    saved = {}
+    agent.db.set_settings = saved.update
+    agent.pause(0)
+    assert datetime.fromtimestamp(saved["paused_until"]) == datetime(2026, 7, 2)
+
+
 def test_dashboard_url_uses_a_one_time_ticket(make_agent):
     agent = make_agent()
     agent.port = 8770

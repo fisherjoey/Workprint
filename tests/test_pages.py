@@ -2,9 +2,11 @@
 
 import csv
 import io
+import json
 import re
 import sys
 from datetime import date, datetime, timedelta
+from html import unescape
 from pathlib import Path
 
 import pytest
@@ -115,6 +117,33 @@ def test_empty_database_in_setup(tmp_path):
 def test_start_page_shows_the_real_first_day(tmp_path, now, label):
     c = _client(_db(tmp_path), now)
     assert label in c.get("/demarrage").text
+
+
+def test_start_page_offers_the_region_and_its_end_dates(tmp_path):
+    page = _client(_db(tmp_path), datetime(2026, 6, 30, 10)).get("/demarrage").text
+    options = re.findall(r'<option value="([^"]+)"( selected)? data-ends="([^"]+)">([^<]+)</option>', page)
+    assert len(options) == 14 and options[0][3] == "France" and "Québec" in [o[3] for o in options]
+    assert [o[0] for o in options if o[1]] == ["FR"]
+    ends = {o[0]: json.loads(unescape(o[2])) for o in options}
+    assert ends["FR"]["5d"] == ["lundi 6 juillet", "6 juillet"]
+    assert ends["CA-ON"]["5d"] == ["mardi 7 juillet", "7 juillet"]  # le 1er juillet ne compte pas
+    assert 'data-d="5d" data-fin="Jour 5" data-end="lundi 6 juillet"' in page
+    # audit annulé avant son premier jour : la région choisie est gardée
+    (tmp_path / "b").mkdir()
+    page = _client(_db(tmp_path / "b", region="CA-ON"), datetime(2026, 6, 30, 10)).get("/demarrage").text
+    assert '<option value="CA-ON" selected' in page
+    assert 'data-d="5d" data-fin="Jour 5" data-end="mardi 7 juillet"' in page
+
+
+def test_settings_page_shows_the_region_during_the_audit_only(tmp_path):
+    db = _db(tmp_path, **_running(date(2026, 7, 10)), region="CA-NL")
+    page = _client(db, datetime(2026, 7, 13, 10)).get("/parametres").text
+    assert '<option value="CA-NL" selected>Terre-Neuve-et-Labrador</option>' in page
+    assert re.search(r'<label for="wp-fer"[^>]*>Jours fériés</label>', page) and '<select id="wp-fer"' in page
+    # « 1 mois » compte le 14 juillet, comme l'audit
+    assert "&quot;1m&quot;: 21" in page
+    db.set_settings(status="stopped", stopped_on="2026-07-13")
+    assert "wp-fer" not in _client(db, datetime(2026, 7, 14, 10)).get("/parametres").text
 
 
 def test_audit_starts_at_the_click_even_on_a_weekend(tmp_path):
