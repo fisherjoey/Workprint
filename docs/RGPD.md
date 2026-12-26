@@ -26,6 +26,37 @@ Le niveau se change à tout moment dans Paramètres. En baissant le niveau, on p
 avait été noté en plus (titres, textes, adresses, captures). Le niveau est appliqué deux fois :
 par la collecte, puis au moment d'écrire dans la base.
 
+## Limiter le niveau sur un PC
+
+La personne qui installe Workprint sur un PC, ou qui le gère, peut y poser une limite : par exemple
+Détaillé au plus, pour que Complet (texte copié et tapé, adresses, captures) ne puisse pas être choisi.
+Dans une console administrateur, ou par une stratégie de groupe :
+
+```powershell
+reg add "HKLM\SOFTWARE\Policies\Workprint" /v NiveauMax /t REG_SZ /d detaille /f
+reg delete "HKLM\SOFTWARE\Policies\Workprint" /v NiveauMax /f   # retire la limite
+```
+
+Valeurs possibles : `essentiel`, `detaille` ou `complet` (qui ne limite rien). Un compte Windows ordinaire
+ne peut pas modifier cette clé. La variable d'environnement `WORKPRINT_NIVEAU_MAX` accepte les mêmes
+valeurs (essais, développement) ; elle est lue au lancement de Workprint. Si les deux sont présentes, la
+plus basse l'emporte.
+
+- La limite peut seulement réduire ce qui est noté. La personne choisit toujours son niveau, parmi ceux
+  qui restent, et c'est elle qui lance l'audit.
+- L'écran de démarrage et Paramètres montrent les niveaux bloqués, avec la raison.
+- La limite est appliquée par la collecte, au moment d'écrire dans la base, au lancement de l'audit et à
+  chaque changement de niveau.
+- Si elle est illisible ou si sa valeur est inconnue (accès refusé, faute de frappe), seul Essentiel est
+  permis, et l'écran le dit.
+- Posée pendant un audit d'un niveau plus haut, elle s'applique tout de suite, sans relancer Workprint. Ce
+  qui était encore en mémoire est écrit sans les détails qui la dépassent. Le niveau de l'audit baisse pour
+  de bon : si la limite est retirée, il ne remonte pas tout seul, c'est à la personne de le changer.
+- Ce qui a déjà été noté au-dessus de la limite est gardé. Paramètres le signale et propose de l'effacer ;
+  « Effacer à la fin » et « Tout effacer maintenant » s'appliquent comme d'habitude.
+
+La limite n'empêche pas quelqu'un de modifier Workprint lui-même.
+
 ## Ce qui n'est jamais noté, à aucun niveau
 
 - ce qui est tapé dans un **champ de mot de passe**. Le texte n'est gardé que dans un champ de
@@ -98,4 +129,4 @@ du travail :
 - les résultats ne doivent pas servir à évaluer ou sanctionner la personne ;
 - le niveau **Complet n'est pas adapté** à ce cas : la CNIL considère l'enregistrement des frappes
   et les captures d'écran régulières comme disproportionnés pour surveiller un salarié. S'en tenir
-  à Essentiel ou Détaillé.
+  à Essentiel ou Détaillé, et bloquer Complet sur ce poste (voir « Limiter le niveau sur un PC »).

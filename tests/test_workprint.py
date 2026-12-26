@@ -1,5 +1,6 @@
 """Tests de Workprint : masquage, niveaux de collecte, analyse, tableau de bord local."""
 
+import contextlib
 import sqlite3
 import sys
 import threading
@@ -14,7 +15,7 @@ ROOT = Path(__file__).resolve().parent.parent
 sys.path[:0] = [str(ROOT / "server"), str(ROOT / "agent")]
 
 from workprint_agent import privacy  # noqa: E402
-from workprint_server import analytics  # noqa: E402
+from workprint_server import analytics, config  # noqa: E402
 from workprint_server import db as dbmod  # noqa: E402
 from workprint_server.app import create_app  # noqa: E402
 from workprint_server.config import DEFAULTS, Audit, audit_days  # noqa: E402
@@ -882,3 +883,168 @@ def test_site_icon_only_for_sites_already_seen_and_allowed(tmp_path):
     assert c.get("/icone/Dribbble").headers["content-type"].startswith("image/svg")  # exclu : plus d'icône
     c.post("/api/level", headers=POST, json={"level": "essential", "erase": True})
     assert c.get("/icone/Gmail").headers["content-type"].startswith("image/svg")  # Essentiel : pas de sites
+
+
+# -- limite de niveau posée sur le PC ----------------------------------------------------------------
+CEILING = "WORKPRINT_NIVEAU_MAX"
+POLICY = config.POLICY_KEY  # la vraie clé, avant que conftest ne la remplace
+
+
+class FakeRegistry:
+    """winreg simulé : `value` est la valeur lue, ou l'erreur que renvoie Windows."""
+
+    HKEY_LOCAL_MACHINE = "HKLM"
+
+    def __init__(self, value):
+        self.value, self.read = value, []
+
+    def OpenKey(self, hive, path):  # noqa: N802 (nom de winreg)
+        self.read.append((hive, path))
+        return contextlib.nullcontext(self)
+
+    def QueryValueEx(self, key, name):  # noqa: N802 (nom de winreg)
+        self.read.append(name)
+        if isinstance(self.value, Exception):
+            raise self.value
+        return self.value, 1
+
+
+@pytest.mark.parametrize(
+    ("value", "top", "readable"),
+    [
+        ("essentiel", "essential", True),
+        ("Détaillé", "detailed", True),
+        (" detaille ", "detailed", True),
+        ("COMPLET", "complete", True),
+        ("detailed", "essential", False),  # valeur inconnue : le moins de collecte possible
+        ("2", "essential", False),
+        ("", "essential", False),
+    ],
+)
+def test_ceiling_values(monkeypatch, value, top, readable):
+    assert config.max_level() == ("complete", True)  # aucune limite posée
+    monkeypatch.setenv(CEILING, value)
+    assert config.max_level() == (top, readable)
+
+
+@pytest.mark.parametrize(
+    ("value", "top", "readable"),
+    [
+        ("detaille", "detailed", True),
+        (FileNotFoundError(2, "clé ou valeur absente"), "complete", True),
+        (PermissionError(13, "accès refusé"), "essential", False),
+        (OSError(1018, "clé en cours de suppression"), "essential", False),
+        (1, "essential", False),  # REG_DWORD
+        (["detaille"], "essential", False),  # REG_MULTI_SZ
+    ],
+)
+def test_ceiling_from_the_windows_policy(monkeypatch, value, top, readable):
+    registry = FakeRegistry(value)
+    monkeypatch.setattr(config, "POLICY_KEY", POLICY)
+    with monkeypatch.context() as m:
+        m.setitem(sys.modules, "winreg", registry)
+        m.setattr(sys, "platform", "win32")
+        assert config.max_level() == (top, readable)
+        assert registry.read == [("HKLM", POLICY), "NiveauMax"]  # jamais HKCU, que la personne peut modifier
+        m.setenv(CEILING, "essentiel")  # la plus basse des deux limites l'emporte
+        assert config.max_level() == ("essential", readable)
+        m.setenv(CEILING, "complet")
+        assert config.max_level() == (top, readable)
+
+
+@pytest.mark.skipif(sys.platform != "win32", reason="registre Windows")
+def test_ceiling_in_a_real_registry(monkeypatch):
+    import winreg
+
+    path = r"Software\Workprint-tests-%d" % time.time_ns()
+    monkeypatch.setattr(winreg, "HKEY_LOCAL_MACHINE", winreg.HKEY_CURRENT_USER)  # rien n'est écrit dans HKLM
+    monkeypatch.setattr(config, "POLICY_KEY", path)
+    assert config.max_level() == ("complete", True)  # pas de clé
+    with winreg.CreateKey(winreg.HKEY_CURRENT_USER, path) as key:
+        try:
+            assert config.max_level() == ("complete", True)  # clé sans la valeur
+            winreg.SetValueEx(key, "NiveauMax", 0, winreg.REG_SZ, "Détaillé")
+            assert config.max_level() == ("detailed", True)
+            winreg.SetValueEx(key, "NiveauMax", 0, winreg.REG_DWORD, 1)
+            assert config.max_level() == ("essential", False)
+        finally:
+            winreg.DeleteKey(winreg.HKEY_CURRENT_USER, path)
+
+
+def test_ceiling_is_documented():
+    doc = (ROOT / "docs" / "RGPD.md").read_text(encoding="utf-8")
+    assert "HKLM\\" + POLICY in doc and "NiveauMax" in doc and CEILING in doc
+
+
+@pytest.mark.parametrize(
+    ("ceiling", "title", "url", "text", "clicks"),
+    [
+        ("complet", "Suivi.xlsx - Excel", "https://banque.example/compte", "bonjour", 1),
+        ("detaille", "Suivi.xlsx - Excel", "", "", 1),
+        ("essentiel", "", "", "", 0),
+        ("illisible", "", "", "", 0),
+    ],
+)
+def test_record_writes_nothing_above_the_ceiling(tmp_path, monkeypatch, ceiling, title, url, text, clicks):
+    db = running_db(tmp_path, "complete")
+    monkeypatch.setenv(CEILING, ceiling)
+    db.record([*_events(), {"type": "shot", "ts": T0, "app": "excel.exe", "file": "a.jpg"}], "complete")
+    focus = db.query("SELECT title, url FROM focus")[0]
+    assert (focus["title"], focus["url"]) == (title, url)
+    assert db.query("SELECT text FROM typing")[0]["text"] == text
+    assert len(db.query("SELECT * FROM clicks")) == len(db.query("SELECT * FROM net")) == clicks
+    assert len(db.query("SELECT * FROM shots")) == (ceiling == "complet")
+
+
+def test_ceiling_never_raises_nor_chooses_a_level(tmp_path, monkeypatch):
+    monkeypatch.setenv(CEILING, "complet")
+    db = running_db(tmp_path, "essential")
+    assert Audit.load(db.settings()).level == "essential"
+    assert not db.cap_level()
+    db.record(_events(), "complete")
+    assert db.query("SELECT title FROM focus")[0]["title"] == ""
+    db.erase_all()
+    monkeypatch.setenv(CEILING, "essentiel")
+    assert not db.cap_level()
+    assert db.settings() == {}  # audit pas lancé : la limite n'écrit aucun réglage et ne lance rien
+
+
+def test_start_above_the_ceiling_is_refused(tmp_path, monkeypatch):
+    db, c = _api(tmp_path, datetime(2026, 6, 1, 10))
+    monkeypatch.setenv(CEILING, "detaille")
+    r = c.post("/api/start", headers=POST, json={"level": "complete", "duration": "5d"})
+    assert r.status_code == 403 and "Complet est bloqué" in r.json()["detail"]
+    monkeypatch.setenv(CEILING, "essentiel")
+    r = c.post("/api/start", headers=POST, json={"duration": "5d"})  # sans niveau : aucun n'est choisi à sa place
+    assert r.status_code == 403 and "Détaillé et Complet sont bloqués" in r.json()["detail"]
+    assert db.settings() == {}
+    assert c.post("/api/start", headers=POST, json={"level": "essential"}).status_code == 200
+    assert db.settings()["level"] == "essential"
+
+
+def test_level_above_the_ceiling_is_refused(tmp_path, monkeypatch):
+    db, c = _api(tmp_path, datetime(2026, 6, 1, 10), **RUNNING, level="detailed")
+    monkeypatch.setenv(CEILING, "detaille")
+    r = c.post("/api/level", headers=POST, json={"level": "complete"})
+    assert r.status_code == 403 and "Complet est bloqué" in r.json()["detail"]
+    assert db.settings()["level"] == "detailed"
+    assert c.post("/api/level", headers=POST, json={"level": "essential"}).status_code == 200
+    assert c.post("/api/level", headers=POST, json={"level": "detailed"}).status_code == 200
+
+
+def test_ceiling_set_during_an_audit(tmp_path, monkeypatch):
+    """La collecte baisse tout de suite, ce qui était déjà noté reste, et retirer la limite ne remonte rien."""
+    monkeypatch.setenv("WORKPRINT_DATA", str(tmp_path))
+    db, c = _api(tmp_path, datetime(2026, 6, 1, 15), **RUNNING, level="complete")
+    db.record(_ev(T0))
+    monkeypatch.setenv(CEILING, "detaille")
+    db.record(_ev(T0 + 100))
+    assert [r["text"] for r in db.query("SELECT text FROM copies ORDER BY ts")] == ["x", ""]
+    assert db.cap_level() and not db.cap_level()
+    assert db.settings()["level"] == "detailed"
+    monkeypatch.delenv(CEILING)
+    db.record(_ev(T0 + 200))
+    assert [r["text"] for r in db.query("SELECT text FROM copies ORDER BY ts")] == ["x", "", ""]
+    # « Effacer ce qui a été noté en plus », sans changer de niveau
+    assert c.post("/api/level", headers=POST, json={"level": "detailed", "erase": True}).status_code == 200
+    assert not any(r["text"] for r in db.query("SELECT text FROM copies"))

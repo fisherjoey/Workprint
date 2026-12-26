@@ -3,7 +3,8 @@
 Les horodatages sont en secondes epoch (UTC). Les textes (titres, texte copié ou tapé) sont
 masqués ici (mask.py) avant d'être écrits, et seulement si le niveau choisi les autorise.
 `record` relit les réglages à chaque écriture : rien n'est écrit hors de l'audit (avant le début,
-après l'arrêt, après « Tout effacer »), ni pour un logiciel ou un site exclu, ni au-delà du niveau.
+après l'arrêt, après « Tout effacer »), ni pour un logiciel ou un site exclu, ni au-delà du niveau
+ou de la limite posée sur le PC.
 L'effacement est définitif : pages remises à zéro (secure_delete) et journal WAL vidé.
 """
 
@@ -18,7 +19,7 @@ import time
 from datetime import datetime
 from pathlib import Path
 
-from .config import LEVELS_ORDER, Audit, normalize
+from .config import LEVELS_ORDER, Audit, above, max_level, normalize
 from .mask import mask
 
 log = logging.getLogger(__name__)
@@ -154,13 +155,24 @@ class Database:
                     (key, json.dumps(value, ensure_ascii=False)),
                 )
 
+    def cap_level(self) -> bool:
+        """Baisse le niveau enregistré à la limite posée sur ce PC : la retirer ne le remontera pas tout seul."""
+        with self._write_lock, self.conn() as c:
+            row = c.execute("SELECT value FROM settings WHERE key='level'").fetchone()
+            top = max_level()[0]
+            if row is None or not above(json.loads(row["value"]), top):
+                return False
+            c.execute("UPDATE settings SET value=? WHERE key='level'", (json.dumps(top),))
+            return True
+
     # -- enregistrement ---------------------------------------------------------
     def record(self, events: list[dict], level: str | None = None) -> dict:
         """Écrit des événements de l'agent, sous le verrou d'écriture et d'après les réglages du moment.
 
         Un événement est écarté (« dropped ») s'il tombe hors de l'audit (pas commencé, arrêté, effacé)
-        ou s'il vient d'un logiciel ou d'un site exclu. Le niveau appliqué est celui des réglages
-        (ou `level` s'il est plus bas) : un envoi qui croise une baisse de niveau ne ressuscite rien.
+        ou s'il vient d'un logiciel ou d'un site exclu. Le niveau appliqué est celui des réglages, dans
+        la limite posée sur le PC (ou `level` s'il est plus bas) : un envoi qui croise une baisse de
+        niveau ne ressuscite rien.
         """
         counts: dict[str, int] = {"rejected": 0, "dropped": 0}
         with self._write_lock, self.conn() as c:

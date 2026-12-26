@@ -36,6 +36,11 @@ DEFAULTS = {
 
 DURATIONS = {"5d": "5 jours", "10d": "10 jours", "1m": "1 mois", "6m": "6 mois"}
 LEVELS_ORDER = ("essential", "detailed", "complete")
+# Limite de niveau posée sur le PC : elle ne peut que réduire ce qui est noté (voir docs/RGPD.md).
+POLICY_KEY = r"SOFTWARE\Policies\Workprint"  # sous HKLM : un compte ordinaire ne peut pas la modifier
+POLICY_NAME = "NiveauMax"
+LEVEL_ENV = "WORKPRINT_NIVEAU_MAX"
+MAX_LEVELS = {"essentiel": "essential", "detaille": "detailed", "détaillé": "detailed", "complet": "complete"}
 # Caractères invisibles que certains titres contiennent (« Microsoft\u200b Edge »).
 INVISIBLE = re.compile("[\u200b-\u200f\u2060\ufeff\u00ad]")
 
@@ -68,6 +73,38 @@ def local_key() -> str:
     key = secrets.token_urlsafe(32)
     path.write_text(key, encoding="utf-8")
     return key
+
+
+# -- limite de niveau -------------------------------------------------------------
+
+
+def _ceilings() -> list:
+    """Limites posées sur ce PC (stratégie Windows, variable d'environnement) ; None si l'une est illisible."""
+    found: list = [os.environ[LEVEL_ENV]] if LEVEL_ENV in os.environ else []
+    if sys.platform == "win32":
+        import winreg
+
+        try:
+            with winreg.OpenKey(winreg.HKEY_LOCAL_MACHINE, POLICY_KEY) as key:
+                found.append(winreg.QueryValueEx(key, POLICY_NAME)[0])
+        except FileNotFoundError:
+            pass  # pas de limite
+        except OSError:
+            found.append(None)
+    return found
+
+
+def max_level() -> tuple[str, bool]:
+    """(niveau le plus haut permis sur ce PC, limite bien lue). La plus basse des limites l'emporte ;
+    une limite illisible ou inconnue vaut Essentiel. Relue à chaque appel : elle s'applique tout de suite."""
+    levels = [MAX_LEVELS.get(normalize(v)) if isinstance(v, str) else None for v in _ceilings()]
+    if None in levels:
+        return "essential", False
+    return min(levels, key=LEVELS_ORDER.index, default="complete"), True
+
+
+def above(level: str, top: str) -> bool:
+    return level in LEVELS_ORDER and LEVELS_ORDER.index(level) > LEVELS_ORDER.index(top)
 
 
 # -- jours ouvrés -----------------------------------------------------------------
@@ -198,7 +235,9 @@ class Audit:
 
     @property
     def level(self) -> str:
-        return self.settings["level"]
+        """Le niveau choisi, sans jamais dépasser la limite posée sur ce PC."""
+        level, top = self.settings["level"], max_level()[0]
+        return top if above(level, top) else level
 
     @property
     def start(self) -> date | None:

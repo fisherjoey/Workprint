@@ -23,6 +23,7 @@ pytestmark = pytest.mark.skipif(sys.platform != "win32", reason="agent Windows")
 if sys.platform == "win32":
     from workprint_agent import clicks, collectors, keyboard, privacy, uia, win32  # noqa: E402
     from workprint_server.config import Audit  # noqa: E402
+    from workprint_server.db import Database  # noqa: E402
 
 NO = (False, False, False, False, False)
 SHIFT = (True, False, False, False, False)
@@ -945,6 +946,44 @@ def test_lowering_the_level_strips_buffered_fields(make_agent, tmp_path):
     assert (written[0]["title"], written[0]["url"], written[1]["text"]) == ("", "", "")
     assert not shot.exists()
     assert agent.collector.discarded == 1  # sites visités en mémoire oubliés
+
+
+def test_ceiling_set_during_a_complete_audit(make_agent, monkeypatch, tmp_path):
+    """Une limite posée pendant l'audit : plus rien n'est lu au-dessus, dès la copie suivante, sans attendre
+    que les réglages soient relus ; ce qui était en mémoire est nettoyé et le niveau enregistré baisse."""
+    from workprint_agent import main
+
+    db = Database(tmp_path / "w.sqlite")
+    db.set_settings(**RUNNING)
+    agent = make_agent(db)
+    agent.collector, agent.keyboard = Part(), Part()
+    screen, read = Screen(monkeypatch), []
+    screen.now = screen.last_input = T0
+    monkeypatch.setattr(win32, "clipboard_text", lambda: read.append(1) or "texte copié")
+    act = collectors.ActivityCollector(agent)
+    act.sample(screen.now)
+    screen.seq = 2
+    run_seconds(screen, act, 1)
+    assert read == [1]
+    monkeypatch.setenv("WORKPRINT_NIVEAU_MAX", "detaille")
+    assert agent.level() == "detailed"
+    screen.seq = 3
+    run_seconds(screen, act, 1)
+    assert read == [1]  # le texte copié n'est plus lu
+    monkeypatch.setattr(main, "FLUSH_S", 0.01)
+    writer = threading.Thread(target=agent.writer_loop, daemon=True)
+    writer.start()
+    deadline = time.time() + 5
+    while time.time() < deadline and len(db.query("SELECT 1 FROM copies")) < 2:
+        time.sleep(0.01)
+    agent._stop.set()
+    writer.join(timeout=5)
+    assert [r["text"] for r in db.query("SELECT text FROM copies")] == ["", ""]  # même la copie d'avant la limite
+    assert db.settings()["level"] == "detailed"
+    assert agent.keyboard.rechecked == 1  # texte en cours de frappe oublié
+    monkeypatch.delenv("WORKPRINT_NIVEAU_MAX")
+    agent.reload()
+    assert agent.level() == "detailed"  # la limite retirée, rien ne remonte tout seul
 
 
 def test_session_rows_only_while_collecting(make_agent, monkeypatch):

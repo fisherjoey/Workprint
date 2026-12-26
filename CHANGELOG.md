@@ -9,6 +9,9 @@
 - Passage type : la frappe apparaît à sa place (coller dans Claude, taper le prompt, puis recopier la
   réponse), et non toujours à la fin.
 - « Tapé à la main » ne montre plus un outil à « 0 min ».
+- Limite de niveau : la personne qui gère un PC peut y bloquer Complet (ou Détaillé et Complet) par une clé
+  de stratégie Windows. Elle ne peut que réduire ce qui est noté, et l'écran de démarrage comme Paramètres
+  montrent les niveaux bloqués et la raison (voir `docs/RGPD.md`).
 
 ## 2.0.0 (2026-12-20)
 

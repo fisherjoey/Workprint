@@ -124,5 +124,5 @@ construit `Workprint.exe` et vérifie qu'il contient le catalogue et les fichier
 - Scripts `.ps1` : UTF-8 avec BOM, fins de ligne CRLF, compatibles Windows PowerShell 5.1.
 - Ajouter un logiciel : une entrée dans `server/workprint_server/catalog.json` (exécutable en minuscules, domaine, mot du titre ou fin de titre comme « / X »,
   nom, catégorie existante).
-- Variable d'environnement : `WORKPRINT_DATA` (dossier des données, par défaut
-  `%LOCALAPPDATA%\Workprint`).
+- Variables d'environnement : `WORKPRINT_DATA` (dossier des données, par défaut
+  `%LOCALAPPDATA%\Workprint`) et `WORKPRINT_NIVEAU_MAX` (limite de niveau, voir [docs/RGPD.md](docs/RGPD.md)).

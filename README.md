@@ -70,7 +70,8 @@ pendant une pause, ni après la fin.
 | Capture d'écran quand une répétition est repérée | | | ✓ |
 
 Le niveau se change à tout moment dans **Paramètres**. En baissant le niveau, on peut effacer ce
-qui avait été noté en plus.
+qui avait été noté en plus. La personne qui gère le PC peut bloquer les niveaux les plus hauts
+([comment faire](docs/RGPD.md#limiter-le-niveau-sur-un-pc)).
 
 **À tous les niveaux, jamais** : les champs de mot de passe, la navigation privée, les logiciels
 exclus, les gestionnaires de mots de passe. Les IBAN, numéros de carte et de sécurité sociale sont

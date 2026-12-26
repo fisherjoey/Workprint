@@ -315,6 +315,13 @@ class Agent:
         if level == "essential" and self.collector is not None:
             self.collector.network.discard()
 
+    def _apply_ceiling(self) -> None:
+        """Limite de niveau posée sur le PC pendant l'audit. Elle s'applique déjà (voir Audit.level) ; ici,
+        le niveau enregistré baisse pour de bon et ce qui était en mémoire au-dessus est oublié."""
+        if self.level() != self.audit.settings["level"] and self.db.cap_level():
+            self.reload("level")
+            log.info("limite posée sur ce PC : niveau baissé (%s)", self.level())
+
     def _fresh_audit(self) -> Audit:
         """État de l'audit à l'heure réelle (l'horloge est relue au moins toutes les 10 s)."""
         au = self.audit
@@ -551,6 +558,7 @@ class Agent:
         last_reload = last_house = time.time()
         while not self._stop.wait(FLUSH_S):
             try:
+                self._apply_ceiling()
                 self.flush()
             except Exception:
                 log.exception("écriture impossible")

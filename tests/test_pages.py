@@ -523,6 +523,65 @@ def test_small_text_colours_have_enough_contrast():
                     assert sel in allowed, (f.name, sel, colour)
 
 
+# -- limite de niveau posée sur le PC ----------------------------------------------------------------
+
+
+def _levels(html: str) -> dict[str, str]:
+    """La balise de chaque niveau (carte de Démarrage ou bouton de Paramètres)."""
+    return {re.search(r'data-lv="(\w+)"', tag)[1]: tag for tag in re.findall(r'<[^>]*class="wp-lvc?[ "][^>]*>', html)}
+
+
+@pytest.mark.parametrize(
+    ("ceiling", "chosen", "blocked", "reason"),
+    [
+        (None, "detailed", [], ""),
+        ("complet", "detailed", [], ""),
+        ("detaille", "detailed", ["complete"], "Complet est bloqué"),
+        ("essentiel", "essential", ["detailed", "complete"], "Détaillé et Complet sont bloqués"),
+        ("illisible", "essential", ["detailed", "complete"], "est illisible"),
+    ],
+)
+def test_blocked_levels_are_shown_with_the_reason(tmp_path, monkeypatch, ceiling, chosen, blocked, reason):
+    if ceiling:
+        monkeypatch.setenv("WORKPRINT_NIVEAU_MAX", ceiling)
+    (tmp_path / "start").mkdir()
+    start = _client(_db(tmp_path / "start"), datetime(2026, 12, 18, 10)).get("/demarrage").text
+    db = _db(tmp_path, **_running(date(2026, 6, 1), level="complete"))
+    settings = _client(db, datetime(2026, 6, 2, 10)).get("/parametres").text
+    for html, off in ((start, 'aria-disabled="true"'), (settings, "disabled")):
+        tags = _levels(html)
+        assert list(tags) == ["essential", "detailed", "complete"]  # un niveau bloqué reste visible
+        assert [k for k, tag in tags.items() if re.search(r"\b%s" % off, tag)] == blocked
+        text = _text(html)
+        assert reason in text if blocked else "bloqué" not in text
+        flat = re.sub(r"<[^>]+>", "", re.sub(r"<(style|script)\b.*?</\1>", "", html, flags=re.S))
+        assert not re.findall(r".{0,20}(?: [?!;%€]| :(?!\d)|\d[%€])", flat)
+        assert not re.search(r"\b(vous|votre|vos)\b", text, re.I)
+    assert 'aria-checked="true"' in _levels(start)[chosen]
+    now = "complete" if not blocked else chosen
+    assert 'aria-pressed="true"' in _levels(settings)[now]
+
+
+def test_data_kept_above_the_ceiling_is_said_and_can_be_erased(tmp_path, monkeypatch):
+    monkeypatch.setenv("WORKPRINT_DATA", str(tmp_path))
+    db = _db(tmp_path, **_running(date(2026, 6, 1), level="complete"))
+    t = _ts(date(2026, 6, 1), 9)
+    db.record([{"type": "copy", "ts": t, "app": "excel.exe", "text": "texte copié"}])
+    c = _client(db, datetime(2026, 6, 2, 10))
+    kept = "Ce qui a déjà été noté au niveau Complet est gardé"
+    assert kept not in _text(c.get("/parametres").text)
+    monkeypatch.setenv("WORKPRINT_NIVEAU_MAX", "detaille")
+    html = c.get("/parametres").text
+    assert kept in _text(html) and 'data-act="extra" data-lv="detailed"' in html
+    c.post(
+        "/api/level",
+        headers={"Origin": "http://127.0.0.1:8765", "Sec-Fetch-Site": "same-origin"},
+        json={"level": "detailed", "erase": True},
+    )
+    assert not db.query("SELECT 1 FROM copies WHERE text != ''")
+    assert kept not in _text(c.get("/parametres").text)
+
+
 # -- profils de démonstration ------------------------------------------------------------------------
 
 

@@ -6,10 +6,26 @@ import json
 from datetime import date
 
 from . import icons_svg as S
-from .config import DURATIONS, LEVELS_ORDER, audit_days, pause_label
+from .config import DURATIONS, LEVELS_ORDER, above, audit_days, max_level, pause_label
 from .labeling import Labeler
 from .pages import Ctx, hourly_cost
-from .ui import JOURS, LEVEL_GAIN, LEVELS, MASKED, NB, day_long, day_month, day_num, esc, ic, num, page, plural
+from .ui import (
+    JOURS,
+    LEVEL_GAIN,
+    LEVEL_NAMES,
+    LEVELS,
+    MASKED,
+    NB,
+    ceiling_note,
+    day_long,
+    day_month,
+    day_num,
+    esc,
+    ic,
+    num,
+    page,
+    plural,
+)
 
 ITEMS = [
     ("Les logiciels que tu utilises, et combien de temps", 0),
@@ -67,10 +83,18 @@ def _never(texts) -> str:
     )
 
 
+def _ceiling() -> tuple[str, str]:
+    """(niveau le plus haut permis sur ce PC, la raison à montrer sous les niveaux)."""
+    top, readable = max_level()
+    note = ceiling_note(top, readable)
+    return top, '<p class="wp-cap" id="wp-cap">%s</p>' % note if note else ""
+
+
 def start_page(ctx: Ctx) -> str:
-    lv = LEVELS_ORDER.index(ctx.settings.get("level") or "detailed")
+    lv = LEVELS_ORDER.index(ctx.audit.level)
+    top, note = _ceiling()
     cards = "".join(
-        '<div role="radio" aria-checked="%s" tabindex="%d" class="wp-lv%s" data-lv="%s" data-i="%d"><div style="display:flex;justify-content:space-between;align-items:baseline;gap:8px">'
+        '<div role="radio" aria-checked="%s" tabindex="%d" class="wp-lv%s" data-lv="%s" data-i="%d"%s><div style="display:flex;justify-content:space-between;align-items:baseline;gap:8px">'
         '<b style="font-weight:500;font-size:15.5px">%s</b>%s</div><div style="font-size:13px;color:#5F6470;margin-top:4px">%s</div></div>'
         % (
             "true" if i == lv else "false",
@@ -78,8 +102,13 @@ def start_page(ctx: Ctx) -> str:
             " on" if i == lv else "",
             key,
             i,
+            ' aria-disabled="true" aria-describedby="wp-cap"' if above(key, top) else "",
             name,
-            '<span class="tag">Par défaut</span>' if key == "detailed" else "",
+            '<span class="tag wp-blocked">Bloqué</span>'
+            if above(key, top)
+            else '<span class="tag">Par défaut</span>'
+            if key == "detailed"
+            else "",
             sub,
         )
         for i, (key, name, sub) in enumerate(LEVEL_CARDS)
@@ -122,7 +151,7 @@ def start_page(ctx: Ctx) -> str:
         '<div class="bl wp-hero">%s<div class="nw" style="left:10%%;top:52%%"></div><span class="pt" style="left:10%%;top:52%%"></span><span class="pl b s" style="left:10%%;top:44%%">Jour 1 · %s</span>'
         '<span class="pl e" style="left:86%%;top:38%%"><span class="wp-fin">%s</span> · Rapports et données</span></div>'
         '<section class="sb wp-start" style="margin-top:20px"><div class="sc" style="grid-column:span 2"><h2 class="t hx" id="wp-noted">Ce qui est noté</h2>'
-        '<div role="radiogroup" aria-labelledby="wp-noted" style="display:grid;grid-template-columns:repeat(3,1fr);gap:10px;margin-top:14px">%s</div>'
+        '<div role="radiogroup" aria-labelledby="wp-noted" style="display:grid;grid-template-columns:repeat(3,1fr);gap:10px;margin-top:14px">%s</div>%s'
         '<ul class="wp-list" style="display:grid;grid-template-columns:1fr 1fr;grid-auto-flow:column;grid-template-rows:repeat(6,auto);column-gap:28px;margin-top:16px">%s</ul>'
         '<ul class="wp-list" style="display:flex;flex-wrap:wrap;gap:10px 22px;margin-top:16px;padding-top:14px;border-top:1px solid #E6E7EB">%s</ul></div>'
         '<div class="sc wp-audit"><h2 class="t hx" id="wp-dur">Durée de l’audit</h2>'
@@ -139,6 +168,7 @@ def start_page(ctx: Ctx) -> str:
         esc(day1),
         sel[4],
         cards,
+        note,
         items,
         never,
         "".join(rows),
@@ -285,10 +315,26 @@ def settings_page(ctx: Ctx) -> str:
         else ""
     )
     lv = LEVELS_ORDER.index(au.level)
+    top, note = _ceiling()
+    kept = ctx.data_level() if note else au.level
+    if above(kept, au.level):
+        note += (
+            '<p class="wp-cap">Ce qui a déjà été noté au niveau %s est gardé sur cet ordinateur. '
+            '<button type="button" data-act="extra" data-lv="%s">Effacer ce qui a été noté en plus</button></p>'
+        ) % (LEVEL_NAMES[kept], au.level)
     gain = {"essential": "", **LEVEL_GAIN}
     chips = "".join(
-        '<button type="button" class="wp-lvc%s" aria-pressed="%s" data-lv="%s" data-i="%d" data-name="%s" data-gain="%s">%s</button>'
-        % (" on" if i == lv else "", "true" if i == lv else "false", key, i, name, esc(gain[key]), name)
+        '<button type="button" class="wp-lvc%s" aria-pressed="%s" data-lv="%s" data-i="%d" data-name="%s" data-gain="%s"%s>%s</button>'
+        % (
+            " on" if i == lv else "",
+            "true" if i == lv else "false",
+            key,
+            i,
+            name,
+            esc(gain[key]),
+            ' disabled aria-describedby="wp-cap"' if above(key, top) else "",
+            name,
+        )
         for i, (key, name, _) in enumerate(LEVEL_CARDS)
     )
     shown = [(t, need) for t, need in ITEMS if need <= max(1, lv)]
@@ -300,10 +346,10 @@ def settings_page(ctx: Ctx) -> str:
         % LEVEL_GAIN["complete"]
     )
     c1 = (
-        '<div class="sc"><h2 class="t hx" id="wp-lvt">Ce qui est noté</h2><div role="group" aria-labelledby="wp-lvt" style="display:flex;gap:6px;margin-top:14px">%s</div><ul class="wp-list" style="margin-top:12px">%s</ul>%s'
+        '<div class="sc"><h2 class="t hx" id="wp-lvt">Ce qui est noté</h2><div role="group" aria-labelledby="wp-lvt" style="display:flex;gap:6px;margin-top:14px">%s</div>%s<ul class="wp-list" style="margin-top:12px">%s</ul>%s'
         '<div style="margin-top:8px;padding-top:6px;border-top:1px solid #E6E7EB"><div style="display:flex;align-items:center;gap:8px;font-size:12.5px;color:#5F6470;margin-top:6px">%sJamais les mots de passe ni la navigation privée</div>'
         '<div style="display:flex;align-items:center;gap:8px;font-size:12.5px;color:#5F6470;margin-top:6px">%s%s</div></div></div>'
-    ) % (chips, items, extra, S.LOCK, S.SHIELD, MASKED)
+    ) % (chips, note, items, extra, S.LOCK, S.SHIELD, MASKED)
     erase_on = au.erase_on
     erase_txt = (
         (

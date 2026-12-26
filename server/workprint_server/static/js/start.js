@@ -1,6 +1,6 @@
 // Démarrage : niveau, durée, accord, lancement.
 (function () {
-  var cards = document.querySelectorAll('.wp-lv'), durs = document.querySelectorAll('.wp-dur');
+  var cards = document.querySelectorAll('.wp-lv:not([aria-disabled])'), durs = document.querySelectorAll('.wp-dur');
   var level = (document.querySelector('.wp-lv.on') || cards[1]).dataset.lv;
   var duration = (document.querySelector('.wp-dur.on') || document.querySelector('.wp-dur[data-d="10d"]')).dataset.d;
   // un groupe de boutons radio : un seul choisi, les flèches passent de l'un à l'autre

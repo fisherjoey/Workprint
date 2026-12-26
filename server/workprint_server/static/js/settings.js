@@ -77,6 +77,8 @@
             return { label: d[1], disabled: short, why: short ? 'Déjà ' + plural(elapsed, 'jour mesuré', 'jours mesurés') + '\u202f: les durées plus courtes ne sont pas possibles.' : '',
               run: function () { post('/api/duration', { duration: d[0] }).then(reload, fail); } }; }) });
       }
+      if (act === 'extra') dialog({ title: 'Effacer ce qui a été noté en plus\u202f?', text: 'Ce qui a été noté au-dessus du niveau actuel sera supprimé de cet ordinateur. C’est définitif.', okLabel: 'Effacer', danger: true,
+        ok: function () { post('/api/level', { level: a.dataset.lv, erase: true }).then(reload, fail); } });
       if (act === 'stop' && a.dataset.cancel) dialog({ title: 'Annuler l’audit\u202f?', text: 'L’audit ne commencera pas et rien ne sera noté. Tu pourras en lancer un autre depuis l’écran de démarrage.',
         okLabel: 'Annuler l’audit', noLabel: 'Garder l’audit', danger: true,
         ok: function () { post('/api/stop').then(reload, fail); } });

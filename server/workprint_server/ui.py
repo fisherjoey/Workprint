@@ -150,6 +150,22 @@ def level_sentence(level: str) -> str:
     return "Niveau %s%s: %s." % (LEVEL_NAMES[level], NB, what[level])
 
 
+def ceiling_note(top: str, readable: bool) -> str:
+    """Pourquoi des niveaux sont bloqués sur ce PC (voir config.max_level) ; vide s'ils sont tous permis."""
+    names = [name for _, name, _ in LEVELS]
+    blocked = names[names.index(LEVEL_NAMES[top]) + 1 :]
+    if not blocked:
+        return ""
+    return "%s %s sur cet ordinateur%s: %s." % (
+        " et ".join(blocked),
+        "est bloqué" if len(blocked) == 1 else "sont bloqués",
+        NB,
+        "la personne qui le gère a limité ce qui peut être noté"
+        if readable
+        else "la limite qui y a été posée est illisible, alors Workprint en note le moins possible",
+    )
+
+
 # -- icônes des logiciels ------------------------------------------------------------------
 
 

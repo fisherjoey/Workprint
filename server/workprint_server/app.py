@@ -33,8 +33,10 @@ from .config import (
     INVISIBLE,
     LEVELS_ORDER,
     Audit,
+    above,
     audit_days,
     data_dir,
+    max_level,
     normalize,
     pause_end,
 )
@@ -45,7 +47,7 @@ from .pages import days_page as _days_page
 from .pages_audit import data_page, export_cols, export_rows, overview_page, to_csv, to_json
 from .pages_setup import settings_page, start_page
 from .report import report
-from .ui import letter_tile
+from .ui import ceiling_note, letter_tile
 
 STATIC = Path(__file__).parent / "static"
 TICKET_TTL_S = 60
@@ -113,6 +115,12 @@ def _cost(value, default: int) -> int:
     if number > MAX_COST:
         raise HTTPException(400, "Coût horaire trop élevé : %d € au plus" % MAX_COST)
     return int(round(number))
+
+
+def _check_ceiling(level: str) -> None:
+    top, readable = max_level()
+    if above(level, top):
+        raise HTTPException(403, ceiling_note(top, readable))
 
 
 def _bool(value) -> bool:
@@ -454,6 +462,7 @@ def create_app(
         a = audit()
         if a.status != "setup":
             raise HTTPException(409, "Un audit est déjà en cours")
+        _check_ceiling(level)
         cost = _cost(d.get("hourly_cost"), 35)
         t = now or datetime.now()  # l'audit commence au clic : ce jour-là est le Jour 1
         db.set_settings(
@@ -473,6 +482,7 @@ def create_app(
         level = d.get("level")
         if level not in LEVELS_ORDER:
             raise HTTPException(400, "Niveau inconnu")
+        _check_ceiling(level)
         db.set_settings(level=level)
         if d.get("erase"):
             remove_shots(db.drop_above_level(level))
