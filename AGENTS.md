@@ -107,6 +107,7 @@ construit `Workprint.exe` et vérifie qu'il contient le catalogue et les fichier
 | `server/workprint_server/analytics.py` | passages, trajets, frappe et corrections, statistiques par jour |
 | `server/workprint_server/labeling.py` | nom de l'outil : le logiciel, ou le site dans le navigateur (Gmail, Google Sheets…) |
 | `server/workprint_server/favicons.py` | logo des sites déjà vus, lu en lecture seule dans le cache local du navigateur (jamais téléchargé) |
+| `server/workprint_server/events.py` | export des événements bruts, au format de `docs/EVENEMENTS.md` |
 | `server/workprint_server/app.py` | routes FastAPI, clé locale, contrôle de l'hôte et de l'origine |
 | `server/workprint_server/pages*.py`, `ui.py`, `static/` | pages rendues côté serveur, CSS et JS natifs |
 | `server/workprint_server/report.py` | rapport imprimable (résumé ou complet) |
@@ -114,6 +115,7 @@ construit `Workprint.exe` et vérifie qu'il contient le catalogue et les fichier
 | `tests/test_workprint.py` | masquage, niveaux, protections, analyse, accès, API |
 | `tests/test_agent.py` | frappe, mots de passe, navigation privée, presse-papiers, veille, arrêt |
 | `tests/test_analytics.py` | détection des passages, faux positifs, démo, performance sur 6 mois |
+| `tests/test_events.py` | événements bruts : schéma, niveaux, choix des jours et des logiciels, 6 mois |
 | `tests/test_pages.py` | chaque page dans chaque état de l'audit, exports, textes, accessibilité |
 
 ### Conventions

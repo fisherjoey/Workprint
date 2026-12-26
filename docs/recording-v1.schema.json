@@ -1,0 +1,295 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "Recording, event format version 1",
+  "description": "Explained in event-format.md. A schema cannot compare events with each other: order, gaps, unique ids and value relations are checked by taskmining/format.py.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["format", "format_version", "id", "person", "recorder", "level", "time_zone", "start", "end", "events"],
+  "properties": {
+    "format": {"const": "taskmining.recording"},
+    "format_version": {"const": 1},
+    "id": {"type": "string", "pattern": "^r-[0-9a-f]{8}$"},
+    "person": {"type": "string", "pattern": "^p-[0-9a-f]{8}$"},
+    "recorder": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["name", "version"],
+      "properties": {"name": {"$ref": "#/$defs/short"}, "version": {"$ref": "#/$defs/short"}}
+    },
+    "level": {"enum": ["essential", "detailed", "complete"]},
+    "time_zone": {"type": "string", "pattern": "^(UTC([+-](0[0-9]|1[0-4]):[0-5][0-9])?|(Africa|America|Antarctica|Arctic|Asia|Atlantic|Australia|Europe|Indian|Pacific)(/[A-Za-z0-9_+-]+){1,2})$"},
+    "start": {"$ref": "#/$defs/time"},
+    "end": {"$ref": "#/$defs/time"},
+    "gaps": {"type": "array", "items": {"$ref": "#/$defs/gap"}},
+    "masked": {
+      "type": "array",
+      "items": {
+        "enum": [
+          "iban", "card", "fr_nir", "ca_sin", "email", "long_number", "path", "client_names", "person_names", "other"
+        ]
+      }
+    },
+    "excluded": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {"apps": {"type": "integer", "minimum": 0}, "sites": {"type": "integer", "minimum": 0}}
+    },
+    "events": {"type": "array", "items": {"$ref": "#/$defs/event"}}
+  },
+  "allOf": [
+    {
+      "if": {"properties": {"level": {"const": "essential"}}},
+      "then": {
+        "properties": {
+          "events": {
+            "items": {
+              "properties": {
+                "type": {"not": {"enum": ["click", "site"]}},
+                "title": false,
+                "doc_ext": false,
+                "control": false,
+                "relations": false
+              }
+            }
+          }
+        }
+      }
+    },
+    {
+      "if": {"properties": {"level": {"enum": ["essential", "detailed"]}}},
+      "then": {"properties": {"events": {"items": {"properties": {"url": false}}}}}
+    }
+  ],
+  "$defs": {
+    "time": {
+      "description": "Seconds since 1970, UTC. Between 2000 and 2100, so that milliseconds are refused.",
+      "type": "number",
+      "minimum": 946684800,
+      "exclusiveMaximum": 4102444800
+    },
+    "event_id": {"type": "string", "pattern": "^e[0-9]{1,9}$"},
+    "short": {"type": "string", "pattern": "^[A-Za-z0-9][A-Za-z0-9 ._+-]{0,39}$"},
+    "clean": {
+      "description": "Text without an email address, a folder, a number of 9 digits or more, an invisible or a control character.",
+      "type": "string",
+      "minLength": 1,
+      "allOf": [
+        {"pattern": "\\S"},
+        {"not": {"pattern": "%40"}},
+        {"not": {"pattern": "(?<![^\\s@])[^\\s@]+@[^\\s@]+\\.[^\\s@]+"}},
+        {"not": {"pattern": "(?<![A-Za-z])[A-Za-z]:[\\\\/]|\\\\\\\\|/(home|Users)/"}},
+        {"not": {"pattern": "[0-9](?:[^0-9A-Za-z]{0,2}[0-9]){8,}"}},
+        {"not": {"$ref": "#/$defs/unseen"}}
+      ]
+    },
+    "unseen": {
+      "description": "Line breaks, control characters, zero-width and direction signs, halves of an emoji.",
+      "pattern": "[\\x00-\\x1f\\x7f-\\x9f\\u00ad\\u200b-\\u200f\\u2028-\\u202e\\u2060-\\u2069\\ufeff\\ud800-\\udfff]"
+    },
+    "host": {
+      "description": "A site's name or a network address. Not the name of a computer: no dot, or an ending of local networks.",
+      "type": "string",
+      "maxLength": 253,
+      "anyOf": [
+        {"pattern": "^(?!.*[0-9]{9})(?!.*\\.(?:local|localdomain|lan|home|internal|intranet|corp|arpa)$)(?:[a-z0-9_-]{1,63}\\.)+(?=[0-9-]*[a-z])[a-z0-9-]{2,63}$"},
+        {"pattern": "^(?:(?:25[0-5]|2[0-4][0-9]|1?[0-9]?[0-9])(?:\\.(?!$)|$)){4}$"},
+        {"pattern": "^(?=.*:.*:)[0-9a-f:.]{2,45}$"}
+      ]
+    },
+    "url": {
+      "description": "A page: no user, parameters, session or anchor, a host as above, and no email, number or code in its path.",
+      "type": "string",
+      "maxLength": 500,
+      "pattern": "^https?://(?:\\[[0-9a-f:.]+\\]|[a-z0-9_-]+(?:\\.[a-z0-9_-]+)+)(?::[0-9]{1,5})?(?:/[^\\s?#@;]*)?$",
+      "allOf": [
+        {"not": {"pattern": "^https?://[^/]*/.*%(?:[01][0-9A-Fa-f]|2[35DEde]|3[0-9BFbf]|4[0-9A-Fa-f]|5[0-9AFaf]|6[0-9A-Fa-f]|7[0-9AEFaef])"}},
+        {"not": {"pattern": "^https?://[^/]*\\.(?:local|localdomain|lan|home|internal|intranet|corp|arpa)(?::[0-9]+)?(?:/|$)"}},
+        {"not": {"pattern": "^https?://[^/]*/.*(?<!%)(?<!%[0-9A-Fa-f])[0-9](?:(?:%[0-9A-Fa-f]{2}|[^0-9A-Za-z%]){0,2}[0-9]){8,}"}},
+        {"not": {"pattern": "^https?://[^/]*/.*(?:[0-9A-Fa-f]{8}(?:-[0-9A-Fa-f]{4}){3}-[0-9A-Fa-f]{12}|(?:(?<=%[0-9A-Fa-f]{2})|(?<![A-Za-z0-9%])(?<!%[0-9A-Fa-f]))(?=[A-Za-z]*[0-9])[A-Za-z0-9]{20,}|(?:(?<=%[0-9A-Fa-f]{2})|(?<![A-Za-z0-9_%-])(?<!%[0-9A-Fa-f]))(?=(?:[A-Za-z0-9_-]*?(?:[A-Za-z][0-9]|[0-9][A-Za-z])){2})[A-Za-z0-9_-]{20,})"}},
+        {"not": {"$ref": "#/$defs/unseen"}}
+      ]
+    },
+    "app": {"$ref": "#/$defs/clean", "maxLength": 120, "pattern": "^[^\\\\/:*?\"<>|A-Z\\x00-\\x1f]+$"},
+    "identifier": {"$ref": "#/$defs/clean", "maxLength": 80, "pattern": "^[A-Za-z0-9_][A-Za-z0-9_.:-]*$"},
+    "control": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["type"],
+      "properties": {
+        "type": {
+          "enum": [
+            "app_bar", "button", "calendar", "check_box", "combo_box", "custom", "data_grid", "data_item", "document",
+            "edit", "group", "header", "header_item", "hyperlink", "image", "list", "list_item", "menu", "menu_bar",
+            "menu_item", "other", "pane", "progress_bar", "radio_button", "scroll_bar", "semantic_zoom", "separator",
+            "slider", "spinner", "split_button", "status_bar", "tab", "tab_item", "table", "text", "thumb", "title_bar",
+            "tool_bar", "tool_tip", "tree", "tree_item", "window"
+          ]
+        },
+        "automation_id": {"$ref": "#/$defs/identifier"},
+        "name": {"$ref": "#/$defs/clean", "maxLength": 80, "not": {"pattern": "\\.[A-Za-z0-9]{2,5}(?![A-Za-z0-9])"}},
+        "parent": {"$ref": "#/$defs/identifier"}
+      },
+      "if": {
+        "required": ["type"],
+        "properties": {
+          "type": {
+            "enum": [
+              "button", "check_box", "combo_box", "edit", "header_item", "menu_item", "radio_button", "split_button",
+              "tab_item"
+            ]
+          }
+        }
+      },
+      "else": {"properties": {"name": false}}
+    },
+    "relation": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["kind", "event"],
+      "properties": {
+        "kind": {"enum": ["same_as_event", "same_as_last_time", "differs_from_last_time"]},
+        "event": {"$ref": "#/$defs/event_id"},
+        "match": {"enum": ["exact", "reformatted", "part"]}
+      },
+      "if": {"properties": {"kind": {"const": "differs_from_last_time"}}},
+      "then": {"properties": {"match": false}},
+      "else": {"required": ["match"]},
+      "allOf": [
+        {
+          "if": {"properties": {"kind": {"const": "same_as_last_time"}}},
+          "then": {"properties": {"match": {"enum": ["exact", "reformatted"]}}}
+        }
+      ]
+    },
+    "relations": {"type": "array", "items": {"$ref": "#/$defs/relation"}},
+    "gap": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["start", "end", "reason"],
+      "properties": {
+        "start": {"$ref": "#/$defs/time"},
+        "end": {"$ref": "#/$defs/time"},
+        "reason": {"enum": ["paused", "asleep", "not_running", "outside_hours", "unknown"]}
+      }
+    },
+    "event": {
+      "oneOf": [
+        {"$ref": "#/$defs/focus"},
+        {"$ref": "#/$defs/idle"},
+        {"$ref": "#/$defs/session"},
+        {"$ref": "#/$defs/copy"},
+        {"$ref": "#/$defs/paste"},
+        {"$ref": "#/$defs/typing"},
+        {"$ref": "#/$defs/click"},
+        {"$ref": "#/$defs/site"}
+      ]
+    },
+    "focus": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["id", "type", "start", "end", "app"],
+      "properties": {
+        "id": {"$ref": "#/$defs/event_id"},
+        "type": {"const": "focus"},
+        "start": {"$ref": "#/$defs/time"},
+        "end": {"$ref": "#/$defs/time"},
+        "app": {"$ref": "#/$defs/app"},
+        "app_name": {"$ref": "#/$defs/clean", "maxLength": 120},
+        "title": {"$ref": "#/$defs/clean", "maxLength": 300},
+        "doc_ext": {"type": "string", "pattern": "^(?=[0-9]*[a-z])[a-z0-9]{1,8}$"},
+        "url": {"$ref": "#/$defs/url"}
+      }
+    },
+    "idle": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["id", "type", "start", "end"],
+      "properties": {
+        "id": {"$ref": "#/$defs/event_id"},
+        "type": {"const": "idle"},
+        "start": {"$ref": "#/$defs/time"},
+        "end": {"$ref": "#/$defs/time"}
+      }
+    },
+    "session": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["id", "type", "start", "kind"],
+      "properties": {
+        "id": {"$ref": "#/$defs/event_id"},
+        "type": {"const": "session"},
+        "start": {"$ref": "#/$defs/time"},
+        "kind": {"enum": ["start", "stop", "lock", "unlock"]}
+      }
+    },
+    "copy": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["id", "type", "start", "app"],
+      "properties": {
+        "id": {"$ref": "#/$defs/event_id"},
+        "type": {"const": "copy"},
+        "start": {"$ref": "#/$defs/time"},
+        "app": {"$ref": "#/$defs/app"},
+        "control": {"$ref": "#/$defs/control"},
+        "relations": {"$ref": "#/$defs/relations"}
+      }
+    },
+    "paste": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["id", "type", "start", "app"],
+      "properties": {
+        "id": {"$ref": "#/$defs/event_id"},
+        "type": {"const": "paste"},
+        "start": {"$ref": "#/$defs/time"},
+        "app": {"$ref": "#/$defs/app"},
+        "control": {"$ref": "#/$defs/control"},
+        "relations": {"$ref": "#/$defs/relations"}
+      }
+    },
+    "typing": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["id", "type", "start", "end", "app"],
+      "properties": {
+        "id": {"$ref": "#/$defs/event_id"},
+        "type": {"const": "typing"},
+        "start": {"$ref": "#/$defs/time"},
+        "end": {"$ref": "#/$defs/time"},
+        "app": {"$ref": "#/$defs/app"},
+        "keys": {"type": "integer", "minimum": 1},
+        "deletes": {"type": "integer", "minimum": 0},
+        "corrections": {"type": "integer", "minimum": 0},
+        "control": {"$ref": "#/$defs/control"},
+        "relations": {"$ref": "#/$defs/relations"}
+      }
+    },
+    "click": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["id", "type", "start", "app"],
+      "properties": {
+        "id": {"$ref": "#/$defs/event_id"},
+        "type": {"const": "click"},
+        "start": {"$ref": "#/$defs/time"},
+        "app": {"$ref": "#/$defs/app"},
+        "control": {"$ref": "#/$defs/control"}
+      }
+    },
+    "site": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["id", "type", "start", "end", "app", "host", "source"],
+      "properties": {
+        "id": {"$ref": "#/$defs/event_id"},
+        "type": {"const": "site"},
+        "start": {"$ref": "#/$defs/time"},
+        "end": {"$ref": "#/$defs/time"},
+        "app": {"$ref": "#/$defs/app"},
+        "host": {"$ref": "#/$defs/host"},
+        "source": {"enum": ["page", "connection"]}
+      }
+    }
+  }
+}

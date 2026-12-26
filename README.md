@@ -82,7 +82,8 @@ enregistrés masqués (`[IBAN]`, `[CARTE]`, `[N° SÉCU]`), jamais en clair. Voi
 - **Jour par jour** : chaque jour de l'audit, le jour le plus lourd, ce que ça coûte par an.
 - **Vue d'ensemble** : les trajets qui coûtent le plus de temps, les outils en cause, ce qui revient
   à date fixe.
-- **Données** : rapport résumé ou complet (à imprimer en PDF), données brutes en CSV ou JSON.
+- **Données** : rapport résumé ou complet (à imprimer en PDF), données brutes en CSV ou JSON,
+  [événements bruts](docs/EVENEMENTS.md) pour un outil d'analyse.
 - **Paramètres** : pause, durée, niveau, logiciels et sites exclus, coût horaire, effacement.
 
 <p align="center">

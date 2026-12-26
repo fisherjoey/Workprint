@@ -24,7 +24,7 @@ from workprint_server.pages_audit import to_csv, tools  # noqa: E402
 KEY = "cle-de-test-pages-0123456789abcdef"
 NB = "\u202f"  # espace fine insécable des heures, pourcentages et ponctuations
 STATIC = ROOT / "server" / "workprint_server" / "static"
-PAGES = ["/", "/jours", "/ensemble", "/donnees", "/parametres", "/rapport/resume", "/rapport/complet"]
+PAGES = ["/", "/jours", "/ensemble", "/donnees", "/evenements", "/parametres", "/rapport/resume", "/rapport/complet"]
 EXPORTS = ["/export.csv", "/export.json"]
 
 

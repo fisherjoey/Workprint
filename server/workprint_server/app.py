@@ -18,16 +18,16 @@ import json
 import math
 import secrets
 import time
-from datetime import datetime
+from datetime import date, datetime
 from pathlib import Path
 from urllib.parse import urlsplit
 
 from fastapi import FastAPI, HTTPException, Request
-from fastapi.responses import HTMLResponse, JSONResponse, RedirectResponse, Response
+from fastapi.responses import HTMLResponse, JSONResponse, RedirectResponse, Response, StreamingResponse
 from fastapi.staticfiles import StaticFiles
 from starlette.concurrency import run_in_threadpool
 
-from . import favicons
+from . import events, favicons
 from .config import (
     DURATIONS,
     INVISIBLE,
@@ -40,9 +40,10 @@ from .config import (
 )
 from .db import Database
 from .labeling import Labeler
-from .pages import Ctx, today_page
+from .pages import Ctx, demo_now, today_page
 from .pages import days_page as _days_page
 from .pages_audit import data_page, export_cols, export_rows, overview_page, to_csv, to_json
+from .pages_events import events_page
 from .pages_setup import settings_page, start_page
 from .report import report
 from .ui import letter_tile
@@ -401,6 +402,39 @@ def create_app(
     @app.get("/export.json")
     def export_json():
         return export("json", "application/json", lambda c: to_json(export_rows(c)))
+
+    def picked(request: Request) -> events.Choice | None:
+        """Ce qui est coché sur la page des événements ; None si on n'en vient pas."""
+        q = request.query_params
+        if "vu" not in q:
+            return None
+        try:
+            days = frozenset(date.fromisoformat(d) for d in q.getlist("jour"))
+        except ValueError as exc:
+            raise HTTPException(400, "Jour inconnu") from exc
+        return events.Choice(_number(q["vu"]), days, frozenset(q.getlist("logiciel")))
+
+    @app.get("/evenements", response_class=HTMLResponse)
+    def raw_events(request: Request):
+        choice = picked(request)
+        return html(lambda c: events_page(c, choice))
+
+    @app.get("/export-evenements.json")
+    def export_events(request: Request, voir: int = 0):
+        """Les événements bruts, seulement depuis la page qui les montre. `voir` : à lire, sans l'enregistrer."""
+        choice = picked(request)
+        s = db.settings()
+        a = Audit.load(s, demo_now(s) if s.get("demo") else now)
+        if a.status == "setup":
+            return RedirectResponse("/demarrage", status_code=303)
+        if choice is None or not events.spans(a, choice):
+            return RedirectResponse("/evenements" + ("?" + request.url.query if choice else ""), status_code=303)
+        name = "workprint-%s.recording.json" % a.start.strftime("%Y-%m")
+        return StreamingResponse(
+            events.recording(db, a, choice),
+            media_type="text/plain; charset=utf-8" if voir else "application/json",
+            headers={} if voir else {"Content-Disposition": 'attachment; filename="%s"' % name},
+        )
 
     @app.get("/icone/{label}")
     def icone(label: str):

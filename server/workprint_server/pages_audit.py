@@ -567,8 +567,10 @@ def data_page(ctx: Ctx, thumbs: list[str]) -> str:
         go % ("/export.csv", "Télécharger les données brutes"),
     )
     dl = (
-        '<section class="zq-sc"><div class="zq-sh"><h2>Télécharger</h2></div><div class="zq-dg">%s</div></section>'
-        % cards
+        '<section class="zq-sc"><div class="zq-sh"><h2>Télécharger</h2></div><div class="zq-dg">%s</div>'
+        '<p class="wp-evp">Pour un outil d’analyse%s: <a href="/evenements">les événements bruts</a>, avec l’heure exacte. '
+        "Tu vois tout ce que contient le fichier, et tu en retires ce que tu veux, avant de l’enregistrer.</p></section>"
+        % (cards, NB)
     )
     # exemple de chaque colonne : la première valeur non vide (une ligne Site pour l'adresse…)
     sample = {c: next((r[c] for r in rows if r.get(c) not in ("", None)), "") for c, _, _ in cols}

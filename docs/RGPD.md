@@ -83,6 +83,13 @@ un site exclu, il n'y a pas d'icône.
   comme des fichiers ordinaires : un outil de récupération de disque pourrait encore les retrouver.
 - L'export (CSV ou JSON, page Données) contient les relevés notés : fenêtres, copies, collages,
   frappe, clics et sites. Il ne contient ni les captures ni les périodes d'inactivité.
+- Les événements bruts (page Données) sont un fichier à part, pour un outil d'analyse : les mêmes relevés
+  à l'heure exacte, avec les périodes d'inactivité, les verrouillages et les démarrages. Ni le texte
+  copié ou tapé, ni les captures n'y sont, et seul ce que le niveau actuel permet en sort. La page montre
+  tous ses textes avant l'enregistrement et laisse retirer des jours ou des logiciels. Un titre peut
+  contenir le nom d'un client, et des horaires peuvent suffire à reconnaître quelqu'un. Voir
+  [EVENEMENTS.md](EVENEMENTS.md).
+- Un fichier exporté n'est plus géré par Workprint : « Tout effacer maintenant » ne le supprime pas.
 - Désinstaller : `.\deploy\try-on-this-pc.ps1 -Uninstall -PurgeData`.
 
 ## Si le PC n'est pas le tien

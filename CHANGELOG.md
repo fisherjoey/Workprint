@@ -9,6 +9,9 @@
 - Passage type : la frappe apparaît à sa place (coller dans Claude, taper le prompt, puis recopier la
   réponse), et non toujours à la fin.
 - « Tapé à la main » ne montre plus un outil à « 0 min ».
+- Données : export des événements bruts pour un outil d'analyse, avec l'heure exacte. La page montre tout ce
+  que contient le fichier et laisse retirer des jours ou des logiciels avant de l'enregistrer
+  ([format](docs/EVENEMENTS.md)).
 
 ## 2.0.0 (2026-12-20)
 
